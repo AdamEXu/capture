@@ -18,7 +18,10 @@ final class OverlayView: NSView {
     private static let loupeCell: CGFloat = 6
     private static let loupeSize = CGFloat(loupeCells) * loupeCell
     private static let loupeGap: CGFloat = 20
-    private static let readoutOffset = CGSize(width: 9, height: 6)
+    private static let readoutOffset = CGSize(width: 6.5, height: 2)
+    private static let readoutLineHeight: CGFloat = 9
+    private static let readoutBaseline: CGFloat = 7.5
+    private static let readoutFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
 
     let frozen: FrozenDisplay
     var mode = Mode.region {
@@ -32,7 +35,7 @@ final class OverlayView: NSView {
 
     private weak var delegate: OverlayViewDelegate?
     private let pixelScale: CGFloat
-    private let dim = CAShapeLayer()
+    private let tint = CALayer()
     private let border = CAShapeLayer()
     private let highlight = CALayer()
     private let loupe = CALayer()
@@ -40,8 +43,6 @@ final class OverlayView: NSView {
     private let lensPixels = CALayer()
     private let lensContext: CGContext?
     private let readout = CALayer()
-    private let readoutHalo = CATextLayer()
-    private let readoutText = CATextLayer()
     private var loupeShown = false
     private var commandDown = NSEvent.modifierFlags.contains(.command)
     private var pointer: NSPoint?
@@ -76,8 +77,7 @@ final class OverlayView: NSView {
         root.contentsGravity = .resize
         root.contentsScale = pixelScale
 
-        dim.fillColor = NSColor(white: 0, alpha: 0.4).cgColor
-        dim.fillRule = .evenOdd
+        tint.backgroundColor = NSColor(white: 0.53, alpha: 0.25).cgColor
 
         border.fillColor = nil
         border.strokeColor = NSColor.white.cgColor
@@ -112,13 +112,8 @@ final class OverlayView: NSView {
         loupe.addSublayer(ring)
 
         readout.anchorPoint = .zero
-        for text in [readoutHalo, readoutText] {
-            text.contentsScale = pixelScale
-            text.anchorPoint = .zero
-            readout.addSublayer(text)
-        }
 
-        for layer in [dim, border, highlight, loupe, readout] {
+        for layer in [tint, border, highlight, loupe, readout] {
             layer.contentsScale = pixelScale
             root.addSublayer(layer)
         }
@@ -303,13 +298,11 @@ final class OverlayView: NSView {
 
         if mode == .region, let selection {
             let rect = viewRect(selection)
-            let path = CGMutablePath()
-            path.addRect(bounds)
-            path.addRect(rect)
-            dim.path = path
+            tint.isHidden = false
+            tint.frame = rect
             border.path = CGPath(rect: rect.insetBy(dx: -0.5, dy: -0.5), transform: nil)
         } else {
-            dim.path = nil
+            tint.isHidden = true
             border.path = nil
         }
 
@@ -327,11 +320,11 @@ final class OverlayView: NSView {
         }
         readout.isHidden = false
         let lines = if let selection {
-            "\(Int((selection.width / pixelScale).rounded()))\n\(Int((selection.height / pixelScale).rounded()))"
+            [Int((selection.width / pixelScale).rounded()), Int((selection.height / pixelScale).rounded())]
         } else {
-            "\(points(current.x))\n\(points(current.y))"
+            [points(current.x), points(current.y)]
         }
-        let readoutSize = layoutReadout(at: pointer, text: lines)
+        let readoutSize = layoutReadout(at: pointer, values: lines)
         loupe.isHidden = !loupeShown
         if loupeShown {
             updateLens()
@@ -358,21 +351,8 @@ final class OverlayView: NSView {
         Int((pixels / pixelScale).rounded(.down))
     }
 
-    private func layoutReadout(at point: NSPoint, text: String) -> CGSize {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 0.9
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-        let fill = NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor(white: 0.1, alpha: 1), .paragraphStyle: paragraph,
-        ])
-        let halo = NSAttributedString(string: text, attributes: [
-            .font: font, .strokeColor: NSColor(white: 1, alpha: 0.9), .strokeWidth: 20, .paragraphStyle: paragraph,
-        ])
-        let size = CGSize(width: ceil(fill.size().width) + 2, height: ceil(fill.size().height) + 2)
-        readoutText.string = fill
-        readoutHalo.string = halo
-        readoutText.frame = CGRect(x: 1, y: 0, width: size.width, height: size.height)
-        readoutHalo.frame = readoutText.frame
+    private func layoutReadout(at point: NSPoint, values: [Int]) -> CGSize {
+        let size = drawReadout(values.map(String.init))
         readout.bounds = CGRect(origin: .zero, size: size)
 
         let offset = Self.readoutOffset
@@ -381,6 +361,36 @@ final class OverlayView: NSView {
         var y = point.y - offset.height - size.height
         if y < bounds.minY { y = point.y + offset.height }
         readout.position = CGPoint(x: (x * pixelScale).rounded() / pixelScale, y: (y * pixelScale).rounded() / pixelScale)
+        return size
+    }
+
+    private func drawReadout(_ lines: [String]) -> CGSize {
+        func line(_ text: String, _ color: CGColor) -> CTLine {
+            CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                .font: Self.readoutFont, NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+            ]))
+        }
+        let fills = lines.map { line($0, NSColor.black.cgColor) }
+        let halos = lines.map { line($0, NSColor(white: 1, alpha: 0.62).cgColor) }
+        let width = fills.map { CTLineGetTypographicBounds($0, nil, nil, nil) }.max() ?? 0
+        let size = CGSize(
+            width: ceil(width) + 1,
+            height: ceil(Self.readoutBaseline + Self.readoutLineHeight * CGFloat(lines.count - 1) + 2)
+        )
+        guard let context = CGContext(
+            data: nil, width: Int(size.width * pixelScale), height: Int(size.height * pixelScale),
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return size }
+        context.scaleBy(x: pixelScale, y: pixelScale)
+        for (index, (fill, halo)) in zip(fills, halos).enumerated() {
+            let baseline = size.height - Self.readoutBaseline - Self.readoutLineHeight * CGFloat(index)
+            context.textPosition = CGPoint(x: 1, y: baseline - 1)
+            CTLineDraw(halo, context)
+            context.textPosition = CGPoint(x: 0, y: baseline)
+            CTLineDraw(fill, context)
+        }
+        readout.contents = context.makeImage()
         return size
     }
 
