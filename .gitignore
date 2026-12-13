@@ -2,3 +2,4 @@
 build/
 .specs/
 .DS_Store
+.claude/
