@@ -27,12 +27,13 @@ $(CARSTRIP): Support/carstrip.swift
 	mkdir -p $(@D)
 	swiftc -O -o $@ $<
 
+# actool hands its paths to a shared daemon, which resolves relative ones against whichever checkout started it.
 app: $(CARSTRIP)
 	$(SWIFT_BUILD)
 	rm -rf $(APP) $(ICON_OUT)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(ICON_OUT)
-	xcrun actool $(ICON) --compile $(ICON_OUT) --platform macosx --minimum-deployment-target 26 \
-		--app-icon capture --output-partial-info-plist $(ICON_OUT)/partial.plist --errors --warnings >/dev/null
+	xcrun actool $(abspath $(ICON)) --compile $(abspath $(ICON_OUT)) --platform macosx --minimum-deployment-target 26 \
+		--app-icon capture --output-partial-info-plist $(abspath $(ICON_OUT))/partial.plist --errors --warnings >/dev/null
 	$(CARSTRIP) $(ICON_OUT)/Assets.car
 	cp $(ICON_OUT)/Assets.car $(APP)/Contents/Resources/Assets.car
 	cp Support/Info.plist $(APP)/Contents/Info.plist
