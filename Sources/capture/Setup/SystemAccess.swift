@@ -14,7 +14,7 @@ enum ScreenRecording {
             openSettings()
         } else {
             UserDefaults.standard.set(true, forKey: requestedKey)
-            if !CGRequestScreenCaptureAccess() { openSettings() }
+            CGRequestScreenCaptureAccess()
         }
     }
 

@@ -17,18 +17,16 @@ enum ScreenshotShortcuts {
         ScreenshotShortcut(id: 184, keys: "⇧⌘5", title: "Screenshot and recording options", defaultParameters: [53, 23, 1_179_648]),
     ]
 
-    static let preferencesDirectory = NSHomeDirectory() + "/Library/Preferences"
-    private static var domain: CFString { "com.apple.symbolichotkeys" as CFString }
-    private static var key: CFString { "AppleSymbolicHotKeys" as CFString }
+    nonisolated static let domainName = "com.apple.symbolichotkeys"
+    nonisolated static let keyName = "AppleSymbolicHotKeys"
+    private static var domain: CFString { domainName as CFString }
+    private static var key: CFString { keyName as CFString }
     private static let activateSettings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
 
-    // Read from disk rather than CFPreferences: this process's cached copy of another app's domain goes stale.
+    // Synchronize first: without it this process keeps serving a stale cached copy of another app's domain.
     static func enabledStates() -> [Int: Bool] {
-        let url = URL(fileURLWithPath: preferencesDirectory + "/com.apple.symbolichotkeys.plist")
-        let plist = (try? Data(contentsOf: url)).flatMap {
-            try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
-        }
-        let hotkeys = plist?["AppleSymbolicHotKeys"] as? [String: Any] ?? [:]
+        CFPreferencesAppSynchronize(domain)
+        let hotkeys = CFPreferencesCopyAppValue(key, domain) as? [String: Any] ?? [:]
         var states: [Int: Bool] = [:]
         for shortcut in all {
             let entry = hotkeys[String(shortcut.id)] as? [String: Any]
@@ -67,20 +65,25 @@ enum ScreenshotShortcuts {
     }
 }
 
-final class DirectoryWatcher {
-    private let source: DispatchSourceFileSystemObject
+// KVO on a suite is delivered by cfprefsd for writes from any process, as soon as they happen.
+// Watching ~/Library/Preferences instead lags by up to ~10 s, since cfprefsd defers flushing plists to disk.
+final class ShortcutsObserver: NSObject {
+    private let defaults = UserDefaults(suiteName: ScreenshotShortcuts.domainName)
+    private let onChange: @MainActor @Sendable () -> Void
 
-    // Watches the directory, not the file: cfprefsd replaces plists atomically, which orphans a file descriptor.
-    init?(path: String, onChange: @escaping @MainActor @Sendable () -> Void) {
-        let descriptor = open(path, O_EVTONLY)
-        guard descriptor >= 0 else { return nil }
-        source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
-        source.setCancelHandler { close(descriptor) }
-        source.resume()
+    init(onChange: @escaping @MainActor @Sendable () -> Void) {
+        self.onChange = onChange
+        super.init()
+        defaults?.addObserver(self, forKeyPath: ScreenshotShortcuts.keyName, options: [], context: nil)
+        _ = defaults?.dictionary(forKey: ScreenshotShortcuts.keyName)
     }
 
-    func cancel() {
-        source.cancel()
+    func invalidate() {
+        defaults?.removeObserver(self, forKeyPath: ScreenshotShortcuts.keyName)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        let onChange = onChange
+        Task { @MainActor in onChange() }
     }
 }

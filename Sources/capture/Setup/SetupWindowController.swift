@@ -18,7 +18,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     private let window: NSWindow
     private let onClose: () -> Void
-    private var watcher: DirectoryWatcher?
+    private var observer: ShortcutsObserver?
 
     private let screenBadge = StatusBadge(diameter: 20)
     private let screenDetail = SetupUI.paragraph("", width: textWidth)
@@ -152,8 +152,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     private func startWatching() {
-        guard watcher == nil else { return }
-        watcher = DirectoryWatcher(path: ScreenshotShortcuts.preferencesDirectory) { [weak self] in
+        guard observer == nil else { return }
+        observer = ShortcutsObserver { [weak self] in
             self?.refreshShortcuts()
         }
     }
@@ -261,8 +261,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        watcher?.cancel()
-        watcher = nil
+        observer?.invalidate()
+        observer = nil
         window.delegate = nil
         onClose()
     }
