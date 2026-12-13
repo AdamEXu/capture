@@ -8,6 +8,7 @@ final class ResultPanel: NSObject {
     let capture: Capture
     private let panel: KeyPanel
     private let onClose: (ResultPanel) -> Void
+    private var dragFile: PendingFile?
 
     init(capture: Capture, onClose: @escaping (ResultPanel) -> Void) {
         self.capture = capture
@@ -31,7 +32,7 @@ final class ResultPanel: NSObject {
 
     func show() {
         let visible = capture.screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: visible.minX + Self.margin, y: visible.minY + Self.margin))
+        panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.margin - panel.frame.width, y: visible.minY + Self.margin))
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -42,7 +43,10 @@ final class ResultPanel: NSObject {
     }
 
     private func makeContent() -> (NSView, CGSize) {
-        let thumbnail = NSImageView(image: NSImage(cgImage: capture.image, size: .zero))
+        let thumbnail = ThumbnailView(image: NSImage(cgImage: capture.image, size: .zero))
+        thumbnail.onPress = { [weak self] in self?.prepareDragFile() }
+        thumbnail.dragItem = { [weak self] in self?.makeDragItem() }
+        thumbnail.onDrop = { [weak self] in DispatchQueue.main.async { self?.close() } }
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
         thumbnail.wantsLayer = true
         thumbnail.layer?.cornerRadius = 8
@@ -79,6 +83,22 @@ final class ResultPanel: NSObject {
         glass.cornerRadius = 20
         glass.contentView = stack
         return (glass, stack.fittingSize)
+    }
+
+    private func prepareDragFile() {
+        if dragFile == nil { dragFile = ImageExport.prepareDragFile(capture) }
+    }
+
+    private func makeDragItem() -> NSPasteboardItem? {
+        prepareDragFile()
+        guard let file = dragFile?.wait() else {
+            dragFile = nil
+            return nil
+        }
+        let item = NSPasteboardItem()
+        item.setString(file.url.absoluteString, forType: .fileURL)
+        item.setData(file.data, forType: .png)
+        return item
     }
 
     private func thumbnailSize() -> CGSize {
@@ -133,4 +153,54 @@ final class ResultPanel: NSObject {
 
 private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+private final class ThumbnailView: NSImageView, NSDraggingSource {
+    private static let dragThreshold: CGFloat = 4
+
+    var onPress: (() -> Void)?
+    var dragItem: (() -> NSPasteboardItem?)?
+    var onDrop: (() -> Void)?
+    private var pressEvent: NSEvent?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        pressEvent = event
+        onPress?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press = pressEvent else { return }
+        let start = press.locationInWindow, point = event.locationInWindow
+        guard hypot(point.x - start.x, point.y - start.y) >= Self.dragThreshold else { return }
+        pressEvent = nil
+        guard let item = dragItem?() else { return }
+        let dragging = NSDraggingItem(pasteboardWriter: item)
+        dragging.setDraggingFrame(bounds, contents: dragImage())
+        beginDraggingSession(with: [dragging], event: press, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        pressEvent = nil
+    }
+
+    private func dragImage() -> NSImage? {
+        guard let image else { return nil }
+        let radius = layer?.cornerRadius ?? 0
+        return NSImage(size: bounds.size, flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
+            image.draw(in: rect)
+            return true
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if operation != [] { onDrop?() }
+    }
 }

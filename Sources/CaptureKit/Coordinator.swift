@@ -25,6 +25,7 @@ final class Coordinator {
         let screens = region ? NSScreen.screens : NSScreen.underCursor.map { [$0] } ?? []
         guard !screens.isEmpty else { return }
         busy = true
+        ImageExport.purgeDragFiles(olderThan: 600)
         let date = Date()
         Task { @MainActor in
             let frozen = await ScreenGrabber.freeze(screens)
