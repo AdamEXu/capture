@@ -58,17 +58,17 @@ final class ResultPanel: NSObject {
         thumbnail.heightAnchor.constraint(equalToConstant: size.height).isActive = true
         thumbnail.setAccessibilityLabel("Capture preview")
 
-        let copy = GlassButton(title: "Copy", target: self, action: #selector(copyImage), key: "c", modifiers: .command)
-        let save = GlassButton(title: "Save", target: self, action: #selector(saveImage), key: "s", modifiers: .command)
-        let discard = GlassButton(image: Self.closeIcon(), target: self, action: #selector(discard), key: "\u{1b}", modifiers: [])
+        let copy = GlassButton.make(title: "Copy", target: self, action: #selector(copyImage), key: "c", modifiers: .command)
+        let save = GlassButton.make(title: "Save", target: self, action: #selector(saveImage), key: "s", modifiers: .command)
+        let discard = GlassButton.make(image: Self.closeIcon(), target: self, action: #selector(discard), key: "\u{1b}", modifiers: [])
         discard.control.setAccessibilityLabel("Discard")
         discard.control.toolTip = "Discard (Esc)"
         copy.control.toolTip = "Copy (⌘C)"
         save.control.toolTip = "Save to Desktop (⌘S)"
 
-        let actions = NSStackView(views: [copy, save])
+        let actions = NSStackView(views: [copy.view, save.view])
         actions.spacing = 8
-        actions.addView(discard, in: .trailing)
+        actions.addView(discard.view, in: .trailing)
         actions.widthAnchor.constraint(equalToConstant: Self.thumbnailBounds.width).isActive = true
 
         let stack = NSStackView(views: [thumbnail, actions])
@@ -142,34 +142,38 @@ final class ResultPanel: NSObject {
     }
 }
 
+// `.glass` bezels draw flat and dimmed unless their window has key appearance, and this panel
+// stays non-key so the frontmost app keeps typing focus. Overriding AppKit's private
+// `hasKeyAppearance` changes drawing only; keyboard focus still follows real key status. If AppKit
+// drops the selector, buttons fall back to NSGlassEffectView, which ignores key state.
 private final class KeyPanel: NSPanel {
+    static let canShowKeyAppearance = NSWindow.instancesRespond(to: NSSelectorFromString("hasKeyAppearance"))
+
     override var canBecomeKey: Bool { true }
+
+    @objc func hasKeyAppearance() -> Bool { true }
 }
 
-// A `.glass` bezel flattens whenever its window is not key, and this panel stays non-key so the
-// frontmost app keeps typing focus. NSGlassEffectView renders the same regardless of key state.
-private final class GlassButton: NSGlassEffectView {
-    private static let height: CGFloat = 24
-    private static let padding: CGFloat = 10
-
-    let control = PressButton()
-
-    convenience init(title: String = "", image: NSImage? = nil, target: AnyObject, action: Selector, key: String, modifiers: NSEvent.ModifierFlags) {
-        self.init(frame: .zero)
-        control.title = title
+@MainActor
+private enum GlassButton {
+    static func make(title: String = "", image: NSImage? = nil, target: AnyObject, action: Selector, key: String, modifiers: NSEvent.ModifierFlags) -> (view: NSView, control: NSButton) {
+        let control = PressButton(title: title, target: target, action: action)
         control.image = image
         control.imagePosition = image == nil ? .noImage : .imageOnly
-        control.isBordered = false
-        control.contentTintColor = .labelColor
-        control.target = target
-        control.action = action
         control.keyEquivalent = key
         control.keyEquivalentModifierMask = modifiers
-        cornerRadius = 6
-        contentView = control
-        control.widthAnchor.constraint(equalToConstant: control.intrinsicContentSize.width + 2 * Self.padding).isActive = true
-        control.heightAnchor.constraint(equalToConstant: Self.height).isActive = true
-        if #available(macOS 27, *) { effectIsInteractive = true }
+        if KeyPanel.canShowKeyAppearance {
+            control.bezelStyle = .glass
+            return (control, control)
+        }
+        control.isBordered = false
+        control.contentTintColor = .labelColor
+        control.widthAnchor.constraint(equalToConstant: control.intrinsicContentSize.width + 20).isActive = true
+        control.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 6
+        glass.contentView = control
+        return (glass, control)
     }
 }
 
