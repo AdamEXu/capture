@@ -4,9 +4,12 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var setup: SetupWindowController?
+    private var capture: CaptureController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = StatusItemController { [weak self] in self?.showSetup() }
+        let capture = CaptureController { [weak self] in self?.showSetup() }
+        self.capture = capture
+        statusItem = StatusItemController(captureItems: capture.menuItems()) { [weak self] in self?.showSetup() }
         if !SetupState.isComplete { showSetup() }
     }
 
