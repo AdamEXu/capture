@@ -1,0 +1,81 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+import os
+
+enum ImageFormat {
+    case png
+
+    var fileExtension: String {
+        switch self {
+        case .png: "png"
+        }
+    }
+
+    var type: UTType {
+        switch self {
+        case .png: .png
+        }
+    }
+}
+
+enum ImageExport {
+    static let format = ImageFormat.png
+    private static let queue = DispatchQueue(label: "capture.export", qos: .userInitiated)
+
+    static func copy(_ capture: Capture) {
+        let image = capture.image, scale = capture.scale
+        queue.async {
+            guard let data = encode(image, scale: scale) else { return }
+            DispatchQueue.main.async {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setData(data, forType: NSPasteboard.PasteboardType(format.type.identifier))
+            }
+        }
+    }
+
+    static func save(_ capture: Capture) {
+        let image = capture.image, scale = capture.scale
+        let name = fileName(for: capture.date)
+        queue.async {
+            guard let data = encode(image, scale: scale) else { return }
+            let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+            let url = uniqueURL(in: desktop, name: name)
+            do {
+                try data.write(to: url, options: .withoutOverwriting)
+            } catch {
+                Logger.capture.error("Saving \(url.path) failed: \(error.localizedDescription)")
+                DispatchQueue.main.async { NSSound.beep() }
+            }
+        }
+    }
+
+    static func fileName(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return "Capture \(formatter.string(from: date))"
+    }
+
+    private static func uniqueURL(in directory: URL, name: String) -> URL {
+        var url = directory.appendingPathComponent(name).appendingPathExtension(format.fileExtension)
+        var index = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = directory.appendingPathComponent("\(name) (\(index))").appendingPathExtension(format.fileExtension)
+            index += 1
+        }
+        return url
+    }
+
+    // DPI records the backing scale so Retina captures open at their on-screen size.
+    private static func encode(_ image: CGImage, scale: CGFloat) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, format.type.identifier as CFString, 1, nil) else { return nil }
+        let dpi = 72 * scale
+        let properties = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary
+        CGImageDestinationAddImage(destination, image, properties)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+}
