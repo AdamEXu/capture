@@ -23,8 +23,9 @@ final class OverlayView: NSView {
     var mode = Mode.region {
         didSet {
             anchor = nil
-            hovered = nil
+            hovered = mode == .window ? pointer.flatMap { delegate?.window(at: global($0)) } : nil
             render()
+            window?.invalidateCursorRects(for: self)
         }
     }
 
@@ -129,13 +130,21 @@ final class OverlayView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    var activeCursor: NSCursor {
+        mode == .region ? ScreenshotCursor.selection : ScreenshotCursor.window
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: activeCursor)
+    }
+
     override func cursorUpdate(with event: NSEvent) {
-        NSCursor.crosshair.set()
+        activeCursor.set()
     }
 
     override func mouseEntered(with event: NSEvent) {
         delegate?.overlayWantsFocus(self)
-        NSCursor.crosshair.set()
+        activeCursor.set()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -145,7 +154,7 @@ final class OverlayView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        NSCursor.crosshair.set()
+        activeCursor.set()
         track(event)
     }
 
@@ -161,6 +170,7 @@ final class OverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        activeCursor.set()
         track(event)
     }
 
@@ -191,11 +201,12 @@ final class OverlayView: NSView {
         pointer = point
         current = pixel(at: point)
         edge = pixelEdge(at: point)
-        if mode == .window {
-            let global = NSPoint(x: point.x + frozen.screen.frame.minX, y: point.y + frozen.screen.frame.minY)
-            hovered = delegate?.window(at: global)
-        }
+        if mode == .window { hovered = delegate?.window(at: global(point)) }
         render()
+    }
+
+    private func global(_ point: NSPoint) -> NSPoint {
+        NSPoint(x: point.x + frozen.screen.frame.minX, y: point.y + frozen.screen.frame.minY)
     }
 
     private func pixelEdge(at point: NSPoint) -> CGPoint {

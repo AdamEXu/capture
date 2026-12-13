@@ -28,6 +28,7 @@ final class RegionSession: OverlayViewDelegate {
         let point = NSEvent.mouseLocation
         let start = panels.first { NSMouseInRect(point, $0.frame, false) } ?? panels.first
         start.map(focus)
+        ScreenshotCursor.selection.set()
     }
 
     private func focus(_ panel: OverlayPanel) {
@@ -57,6 +58,7 @@ final class RegionSession: OverlayViewDelegate {
             panel.contentView = nil
         }
         panels = []
+        NSCursor.arrow.set()
     }
 
     func overlayWantsFocus(_ view: OverlayView) {
@@ -72,6 +74,7 @@ final class RegionSession: OverlayViewDelegate {
         mode = mode == .region ? .window : .region
         if mode == .window, windows == nil { windows = Self.pickableWindows() }
         for panel in panels { panel.overlay.mode = mode }
+        panels.first?.overlay.activeCursor.set()
     }
 
     func overlay(_ view: OverlayView, didSelect pixelRect: CGRect) {
