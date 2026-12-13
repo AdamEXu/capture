@@ -18,6 +18,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     private let window: NSWindow
     private let onClose: () -> Void
+    private let onRelaunch: () -> Void
     private var observer: ShortcutsObserver?
 
     private let screenBadge = StatusBadge(diameter: 20)
@@ -35,8 +36,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private let loginDetail = SetupUI.paragraph("", width: textWidth - 66)
     private let loginSwitch = NSSwitch()
 
-    init(onClose: @escaping () -> Void) {
+    init(onClose: @escaping () -> Void, onRelaunch: @escaping () -> Void) {
         self.onClose = onClose
+        self.onRelaunch = onRelaunch
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: Self.contentWidth, height: 600),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -226,7 +228,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func relaunch() {
-        ScreenRecording.relaunch()
+        onRelaunch()
     }
 
     @objc private func turnOffShortcuts() {
