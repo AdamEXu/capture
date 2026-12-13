@@ -14,10 +14,11 @@ protocol OverlayViewDelegate: AnyObject {
 final class OverlayView: NSView {
     enum Mode { case region, window }
 
-    private static let loupeCells = 15
-    private static let loupeCell: CGFloat = 8
+    private static let loupeCells = 21
+    private static let loupeCell: CGFloat = 6
     private static let loupeSize = CGFloat(loupeCells) * loupeCell
-    private static let gap: CGFloat = 18
+    private static let loupeGap: CGFloat = 20
+    private static let readoutOffset = CGSize(width: 9, height: 6)
 
     let frozen: FrozenDisplay
     var mode = Mode.region {
@@ -36,8 +37,13 @@ final class OverlayView: NSView {
     private let highlight = CALayer()
     private let loupe = CALayer()
     private let lens = CALayer()
-    private let badge = CALayer()
-    private let badgeText = CATextLayer()
+    private let lensPixels = CALayer()
+    private let lensContext: CGContext?
+    private let readout = CALayer()
+    private let readoutHalo = CATextLayer()
+    private let readoutText = CATextLayer()
+    private var loupeShown = false
+    private var commandDown = NSEvent.modifierFlags.contains(.command)
     private var pointer: NSPoint?
     private var anchor: CGPoint?
     private var current = CGPoint.zero
@@ -48,6 +54,8 @@ final class OverlayView: NSView {
         self.frozen = frozen
         self.delegate = delegate
         pixelScale = CGFloat(frozen.image.width) / frozen.screen.frame.width
+        lensContext = Self.lensContext(space: frozen.image.colorSpace) ?? Self.lensContext(space: nil)
+        lensContext?.interpolationQuality = .none
         super.init(frame: NSRect(origin: .zero, size: frozen.screen.frame.size))
         layer = makeLayers()
         wantsLayer = true
@@ -86,35 +94,76 @@ final class OverlayView: NSView {
         loupe.shadowRadius = 6
         loupe.shadowOffset = CGSize(width: 0, height: -2)
         lens.frame = loupe.bounds
-        lens.contents = frozen.image
-        lens.magnificationFilter = .nearest
+        lens.backgroundColor = NSColor(white: 0.15, alpha: 1).cgColor
         lens.cornerRadius = size / 2
         lens.masksToBounds = true
-        lens.borderColor = NSColor.white.cgColor
-        lens.borderWidth = 2
-        let center = CALayer()
-        let cell = Self.loupeCell
-        center.frame = CGRect(x: (size - cell) / 2 - 1, y: (size - cell) / 2 - 1, width: cell + 2, height: cell + 2)
-        center.borderColor = NSColor.white.cgColor
-        center.borderWidth = 1
-        center.shadowOpacity = 1
-        center.shadowRadius = 0.5
-        center.shadowOffset = .zero
+        lensPixels.frame = lens.bounds
+        lensPixels.magnificationFilter = .nearest
+        lensPixels.contentsGravity = .resize
+        lens.addSublayer(lensPixels)
+        lens.addSublayer(makeGrid())
+        lens.addSublayer(makeReticle())
+        let ring = CALayer()
+        ring.frame = loupe.bounds
+        ring.cornerRadius = size / 2
+        ring.borderColor = NSColor.white.cgColor
+        ring.borderWidth = 2
         loupe.addSublayer(lens)
-        loupe.addSublayer(center)
+        loupe.addSublayer(ring)
 
-        badge.backgroundColor = NSColor(white: 0, alpha: 0.75).cgColor
-        badge.cornerRadius = 5
-        badge.anchorPoint = .zero
-        badgeText.contentsScale = pixelScale
-        badgeText.alignmentMode = .center
-        badge.addSublayer(badgeText)
+        readout.anchorPoint = .zero
+        for text in [readoutHalo, readoutText] {
+            text.contentsScale = pixelScale
+            text.anchorPoint = .zero
+            readout.addSublayer(text)
+        }
 
-        for layer in [dim, border, highlight, loupe, badge] {
+        for layer in [dim, border, highlight, loupe, readout] {
             layer.contentsScale = pixelScale
             root.addSublayer(layer)
         }
         return root
+    }
+
+    private static func lensContext(space: CGColorSpace?) -> CGContext? {
+        CGContext(
+            data: nil, width: loupeCells, height: loupeCells, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        )
+    }
+
+    private func makeGrid() -> CALayer {
+        let grid = CAShapeLayer()
+        let size = Self.loupeSize
+        let path = CGMutablePath()
+        for i in 1..<Self.loupeCells {
+            let offset = CGFloat(i) * Self.loupeCell
+            path.move(to: CGPoint(x: offset, y: 0))
+            path.addLine(to: CGPoint(x: offset, y: size))
+            path.move(to: CGPoint(x: 0, y: offset))
+            path.addLine(to: CGPoint(x: size, y: offset))
+        }
+        grid.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        grid.path = path
+        grid.strokeColor = NSColor(white: 0.5, alpha: 0.18).cgColor
+        grid.lineWidth = 1 / pixelScale
+        return grid
+    }
+
+    private func makeReticle() -> CALayer {
+        let cell = Self.loupeCell
+        let origin = CGFloat(Self.loupeCells / 2) * cell
+        let outer = CALayer()
+        outer.frame = CGRect(x: origin - 2, y: origin - 2, width: cell + 4, height: cell + 4)
+        outer.borderColor = NSColor(white: 0, alpha: 0.7).cgColor
+        outer.borderWidth = 1
+        let inner = CALayer()
+        inner.frame = CGRect(x: 1, y: 1, width: cell + 2, height: cell + 2)
+        inner.borderColor = NSColor.white.cgColor
+        inner.borderWidth = 1
+        outer.addSublayer(inner)
+        return outer
     }
 
     override func updateTrackingAreas() {
@@ -186,6 +235,16 @@ final class OverlayView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         delegate?.overlayDidCancel()
+    }
+
+    // A Command still held from the capture shortcut must not open the loupe; only a fresh press does.
+    override func flagsChanged(with event: NSEvent) {
+        let down = event.modifierFlags.contains(.command)
+        if down != commandDown {
+            loupeShown = down
+            commandDown = down
+            render()
+        }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -263,50 +322,78 @@ final class OverlayView: NSView {
 
         guard mode == .region, let pointer else {
             loupe.isHidden = true
-            badge.isHidden = true
+            readout.isHidden = true
             return
         }
-        loupe.isHidden = false
-        badge.isHidden = false
-        updateLens()
-        let text = if let selection {
-            "\(Int(selection.width)) × \(Int(selection.height))"
+        readout.isHidden = false
+        let lines = if let selection {
+            "\(Int((selection.width / pixelScale).rounded()))\n\(Int((selection.height / pixelScale).rounded()))"
         } else {
-            "\(Int(current.x)), \(Int(current.y))"
+            "\(points(current.x))\n\(points(current.y))"
         }
-        layoutLoupe(at: pointer, text: text)
+        let readoutSize = layoutReadout(at: pointer, text: lines)
+        loupe.isHidden = !loupeShown
+        if loupeShown {
+            updateLens()
+            layoutLoupe(at: pointer, clearing: readoutSize)
+        }
     }
 
     private func updateLens() {
-        let width = CGFloat(frozen.image.width), height = CGFloat(frozen.image.height)
-        let half = CGFloat(Self.loupeCells / 2)
+        guard let context = lensContext else { return }
         let cells = CGFloat(Self.loupeCells)
-        lens.contentsRect = CGRect(
-            x: (current.x - half) / width,
-            y: (current.y - half) / height,
-            width: cells / width,
-            height: cells / height
-        )
+        let half = CGFloat(Self.loupeCells / 2)
+        let sample = CGRect(x: current.x - half, y: current.y - half, width: cells, height: cells)
+        let visible = sample.intersection(CGRect(x: 0, y: 0, width: frozen.image.width, height: frozen.image.height))
+        context.clear(CGRect(x: 0, y: 0, width: cells, height: cells))
+        if !visible.isNull, let crop = frozen.image.cropping(to: visible) {
+            let x = visible.minX - sample.minX
+            let y = sample.maxY - visible.maxY
+            context.draw(crop, in: CGRect(x: x, y: y, width: visible.width, height: visible.height))
+        }
+        lensPixels.contents = context.makeImage()
     }
 
-    private func layoutLoupe(at point: NSPoint, text: String) {
-        let attributed = NSAttributedString(string: text, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ])
-        let textSize = attributed.size()
-        let badgeSize = CGSize(width: ceil(textSize.width) + 12, height: ceil(textSize.height) + 6)
-        badgeText.string = attributed
-        badgeText.frame = CGRect(x: 0, y: 3, width: badgeSize.width, height: ceil(textSize.height))
-        badge.bounds = CGRect(origin: .zero, size: badgeSize)
+    private func points(_ pixels: CGFloat) -> Int {
+        Int((pixels / pixelScale).rounded(.down))
+    }
 
+    private func layoutReadout(at point: NSPoint, text: String) -> CGSize {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 0.9
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        let fill = NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: NSColor(white: 0.1, alpha: 1), .paragraphStyle: paragraph,
+        ])
+        let halo = NSAttributedString(string: text, attributes: [
+            .font: font, .strokeColor: NSColor(white: 1, alpha: 0.9), .strokeWidth: 20, .paragraphStyle: paragraph,
+        ])
+        let size = CGSize(width: ceil(fill.size().width) + 2, height: ceil(fill.size().height) + 2)
+        readoutText.string = fill
+        readoutHalo.string = halo
+        readoutText.frame = CGRect(x: 1, y: 0, width: size.width, height: size.height)
+        readoutHalo.frame = readoutText.frame
+        readout.bounds = CGRect(origin: .zero, size: size)
+
+        let offset = Self.readoutOffset
+        var x = point.x + offset.width
+        if x + size.width > bounds.maxX { x = point.x - offset.width - size.width }
+        var y = point.y - offset.height - size.height
+        if y < bounds.minY { y = point.y + offset.height }
+        readout.position = CGPoint(x: (x * pixelScale).rounded() / pixelScale, y: (y * pixelScale).rounded() / pixelScale)
+        return size
+    }
+
+    private func layoutLoupe(at point: NSPoint, clearing readoutSize: CGSize) {
         let size = Self.loupeSize
-        let stack = size + 6 + badgeSize.height
-        var x = point.x + Self.gap
-        if x + size > bounds.maxX { x = point.x - Self.gap - size }
-        var y = point.y - Self.gap - stack
-        if y < bounds.minY { y = point.y + Self.gap }
-        badge.position = CGPoint(x: (x + (size - badgeSize.width) / 2).rounded(), y: y.rounded())
-        loupe.position = CGPoint(x: x.rounded(), y: (y + badgeSize.height + 6).rounded())
+        let gap = Self.loupeGap
+        let drop = Self.readoutOffset.height + readoutSize.height + 6
+        var x = point.x + gap
+        if x + size > bounds.maxX { x = point.x - gap - size }
+        x = min(max(x, bounds.minX), bounds.maxX - size)
+        var y = point.y - drop - size
+        if y < bounds.minY { y = point.y + drop }
+        y = min(max(y, bounds.minY), bounds.maxY - size)
+        loupe.position = CGPoint(x: x.rounded(), y: y.rounded())
     }
 }
