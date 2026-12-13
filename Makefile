@@ -5,8 +5,12 @@ ICON := Support/capture.icon
 ICON_OUT := build/icon
 CARSTRIP := build/tools/carstrip
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+INSTALLED := /Applications/capture.app
 
-.PHONY: all app run stop zip clean
+# A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc signatures change every build.
+SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $$2; exit}'),-)
+
+.PHONY: all app run stop install zip clean
 
 all: app
 
@@ -26,7 +30,7 @@ app: $(CARSTRIP)
 	plutil -replace CFBundleIconName -string "$$(plutil -extract CFBundleIconName raw $(ICON_OUT)/partial.plist)" $(APP)/Contents/Info.plist
 	cp "$$($(SWIFT_BUILD) --show-bin-path)/capture" $(APP)/Contents/MacOS/capture
 	strip -x $(APP)/Contents/MacOS/capture
-	codesign --force --sign - $(APP)
+	codesign --force --timestamp=none --sign "$(SIGN_IDENTITY)" $(APP)
 	$(LSREGISTER) -f $(APP)
 
 zip: app
@@ -34,12 +38,18 @@ zip: app
 	ditto -c -k --keepParent $(APP) $(ZIP)
 	@echo "$(ZIP): $$(stat -f %z $(ZIP)) bytes"
 
-run: app
-	-pkill -x capture
+run: app stop
 	open $(APP)
 
 stop:
 	-pkill -x capture
+	@for i in $$(seq 50); do pgrep -x capture >/dev/null || break; sleep 0.1; done
+
+install: app stop
+	if [ -e $(INSTALLED) ]; then /usr/bin/trash $(INSTALLED); fi
+	ditto $(APP) $(INSTALLED)
+	$(LSREGISTER) -f $(INSTALLED)
+	open $(INSTALLED)
 
 clean:
 	rm -rf .build build
