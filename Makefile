@@ -1,11 +1,20 @@
-APP := build/capture.app
-ZIP := build/capture.zip
+VARIANT ?= release
+ifeq ($(VARIANT),dev)
+NAME := capture-dev
+BUNDLE_ID := com.adamxu.capture.dev
+else
+NAME := capture
+BUNDLE_ID := com.adamxu.capture
+endif
+
+APP := build/$(NAME).app
+ZIP := build/$(NAME).zip
 SWIFT_BUILD := swift build -c release --arch arm64
 ICON := Support/capture.icon
 ICON_OUT := build/icon
 CARSTRIP := build/tools/carstrip
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-INSTALLED := /Applications/capture.app
+INSTALLED := /Applications/$(NAME).app
 
 # A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc signatures change every build.
 SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $$2; exit}'),-)
@@ -28,8 +37,12 @@ app: $(CARSTRIP)
 	cp $(ICON_OUT)/Assets.car $(APP)/Contents/Resources/Assets.car
 	cp Support/Info.plist $(APP)/Contents/Info.plist
 	plutil -replace CFBundleIconName -string "$$(plutil -extract CFBundleIconName raw $(ICON_OUT)/partial.plist)" $(APP)/Contents/Info.plist
-	cp "$$($(SWIFT_BUILD) --show-bin-path)/capture" $(APP)/Contents/MacOS/capture
-	strip -x $(APP)/Contents/MacOS/capture
+	plutil -replace CFBundleExecutable -string $(NAME) $(APP)/Contents/Info.plist
+	plutil -replace CFBundleIdentifier -string $(BUNDLE_ID) $(APP)/Contents/Info.plist
+	plutil -replace CFBundleName -string $(NAME) $(APP)/Contents/Info.plist
+	plutil -replace CFBundleDisplayName -string $(NAME) $(APP)/Contents/Info.plist
+	cp "$$($(SWIFT_BUILD) --show-bin-path)/capture" $(APP)/Contents/MacOS/$(NAME)
+	strip -x $(APP)/Contents/MacOS/$(NAME)
 	codesign --force --timestamp=none --sign "$(SIGN_IDENTITY)" $(APP)
 	$(LSREGISTER) -f $(APP)
 
@@ -42,8 +55,8 @@ run: app stop
 	open $(APP)
 
 stop:
-	-pkill -x capture
-	@for i in $$(seq 50); do pgrep -x capture >/dev/null || break; sleep 0.1; done
+	-pkill -x $(NAME)
+	@for i in $$(seq 50); do pgrep -x $(NAME) >/dev/null || break; sleep 0.1; done
 
 install: app stop
 	if [ -e $(INSTALLED) ]; then /usr/bin/trash $(INSTALLED); fi
