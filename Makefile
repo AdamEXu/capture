@@ -30,6 +30,10 @@ app: $(CARSTRIP)
 	plutil -replace CFBundleIconName -string "$$(plutil -extract CFBundleIconName raw $(ICON_OUT)/partial.plist)" $(APP)/Contents/Info.plist
 	cp "$$($(SWIFT_BUILD) --show-bin-path)/capture" $(APP)/Contents/MacOS/capture
 	strip -x $(APP)/Contents/MacOS/capture
+	mkdir -p $(APP)/Contents/Frameworks
+	cp "$$($(SWIFT_BUILD) --show-bin-path)/libCaptureKit.dylib" $(APP)/Contents/Frameworks/libCaptureKit.dylib
+	strip -x $(APP)/Contents/Frameworks/libCaptureKit.dylib
+	codesign --force --timestamp=none --sign "$(SIGN_IDENTITY)" $(APP)/Contents/Frameworks/libCaptureKit.dylib
 	codesign --force --timestamp=none --sign "$(SIGN_IDENTITY)" $(APP)
 	$(LSREGISTER) -f $(APP)
 
