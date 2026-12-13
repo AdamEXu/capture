@@ -22,7 +22,8 @@ final class ResultPanel: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.animationBehavior = .none
         panel.isMovableByWindowBackground = true
         let (content, size) = makeContent()
@@ -33,7 +34,7 @@ final class ResultPanel: NSObject {
     func show() {
         let visible = capture.screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.margin - panel.frame.width, y: visible.minY + Self.margin))
-        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     func close() {
@@ -57,15 +58,13 @@ final class ResultPanel: NSObject {
         thumbnail.heightAnchor.constraint(equalToConstant: size.height).isActive = true
         thumbnail.setAccessibilityLabel("Capture preview")
 
-        let copy = button("Copy", action: #selector(copyImage), key: "c", modifiers: .command)
-        let save = button("Save", action: #selector(saveImage), key: "s", modifiers: .command)
-        let discard = button("", action: #selector(discard), key: "\u{1b}", modifiers: [])
-        discard.image = Self.closeIcon()
-        discard.imagePosition = .imageOnly
-        discard.setAccessibilityLabel("Discard")
-        discard.toolTip = "Discard (Esc)"
-        copy.toolTip = "Copy (⌘C)"
-        save.toolTip = "Save to Desktop (⌘S)"
+        let copy = GlassButton(title: "Copy", target: self, action: #selector(copyImage), key: "c", modifiers: .command)
+        let save = GlassButton(title: "Save", target: self, action: #selector(saveImage), key: "s", modifiers: .command)
+        let discard = GlassButton(image: Self.closeIcon(), target: self, action: #selector(discard), key: "\u{1b}", modifiers: [])
+        discard.control.setAccessibilityLabel("Discard")
+        discard.control.toolTip = "Discard (Esc)"
+        copy.control.toolTip = "Copy (⌘C)"
+        save.control.toolTip = "Save to Desktop (⌘S)"
 
         let actions = NSStackView(views: [copy, save])
         actions.spacing = 8
@@ -109,14 +108,6 @@ final class ResultPanel: NSObject {
         return CGSize(width: max((width * fit).rounded(), 24), height: max((height * fit).rounded(), 24))
     }
 
-    private func button(_ title: String, action: Selector, key: String, modifiers: NSEvent.ModifierFlags) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
-        button.bezelStyle = .glass
-        button.keyEquivalent = key
-        button.keyEquivalentModifierMask = modifiers
-        return button
-    }
-
     // Lucide "x", drawn so the panel does not load the SF Symbols catalog.
     private static func closeIcon() -> NSImage {
         let image = NSImage(size: NSSize(width: 14, height: 14), flipped: true) { rect in
@@ -155,6 +146,38 @@ private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+// A `.glass` bezel flattens whenever its window is not key, and this panel stays non-key so the
+// frontmost app keeps typing focus. NSGlassEffectView renders the same regardless of key state.
+private final class GlassButton: NSGlassEffectView {
+    private static let height: CGFloat = 24
+    private static let padding: CGFloat = 10
+
+    let control = PressButton()
+
+    convenience init(title: String = "", image: NSImage? = nil, target: AnyObject, action: Selector, key: String, modifiers: NSEvent.ModifierFlags) {
+        self.init(frame: .zero)
+        control.title = title
+        control.image = image
+        control.imagePosition = image == nil ? .noImage : .imageOnly
+        control.isBordered = false
+        control.contentTintColor = .labelColor
+        control.target = target
+        control.action = action
+        control.keyEquivalent = key
+        control.keyEquivalentModifierMask = modifiers
+        cornerRadius = 6
+        contentView = control
+        control.widthAnchor.constraint(equalToConstant: control.intrinsicContentSize.width + 2 * Self.padding).isActive = true
+        control.heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+        if #available(macOS 27, *) { effectIsInteractive = true }
+    }
+}
+
+private final class PressButton: NSButton {
+    override var needsPanelToBecomeKey: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private final class ThumbnailView: NSImageView, NSDraggingSource {
     private static let dragThreshold: CGFloat = 4
 
@@ -164,6 +187,7 @@ private final class ThumbnailView: NSImageView, NSDraggingSource {
     private var pressEvent: NSEvent?
 
     override var mouseDownCanMoveWindow: Bool { false }
+    override var needsPanelToBecomeKey: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
