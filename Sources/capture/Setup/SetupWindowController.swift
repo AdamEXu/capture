@@ -62,6 +62,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         startWatching()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        kill(getppid(), SetupProcess.readySignal)
     }
 
     private func makeContent() -> NSView {

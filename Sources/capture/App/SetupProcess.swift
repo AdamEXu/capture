@@ -8,9 +8,12 @@ final class SetupProcess {
     static let relaunchStatus: Int32 = 64
     // Menu bar to setup: come to the front. Setup to menu bar: quit the app, setup exits right after.
     static let requestSignal = SIGUSR1
+    // Setup to menu bar: the window is up, activate setup.
+    static let readySignal = SIGUSR2
 
     private var process: Process?
     private var quitRequests: DispatchSourceSignal?
+    private var readyReports: DispatchSourceSignal?
     private var terminationWaiters: [() -> Void] = []
     private var childFollowsQuit = false
 
@@ -21,6 +24,18 @@ final class SetupProcess {
         }
         source.resume()
         quitRequests = source
+
+        // Setup cannot activate itself: neither process is active when the menu fires, and this windowless
+        // agent never becomes active to yield. Activating it from here works once its window is up.
+        let ready = DispatchSource.makeSignalSource(signal: Self.readySignal, queue: .main)
+        ready.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let pid = self?.process?.processIdentifier else { return }
+                NSRunningApplication(processIdentifier: pid)?.activate()
+            }
+        }
+        ready.resume()
+        readyReports = ready
     }
 
     func show() {
@@ -31,11 +46,11 @@ final class SetupProcess {
         }
     }
 
-    // A child that has not checked in with LaunchServices yet is still starting and will activate itself.
+    // A child that has not checked in with LaunchServices yet is still starting and gets activated once its window is up.
     func bringToFront() {
         guard let process, process.isRunning,
               let child = NSRunningApplication(processIdentifier: process.processIdentifier) else { return }
-        NSApp.yieldActivation(to: child)
+        child.activate()
         kill(process.processIdentifier, Self.requestSignal)
     }
 
@@ -62,9 +77,6 @@ final class SetupProcess {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.didExit(status: status) }
             }
-        }
-        if let bundleID = Bundle.main.bundleIdentifier {
-            NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
         }
         guard (try? process.run()) != nil else { return }
         self.process = process

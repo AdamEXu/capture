@@ -1,8 +1,9 @@
 import AppKit
 
 let isSetupProcess = CommandLine.arguments.dropFirst().first == SetupProcess.argument
-// SIGUSR1 kills by default; ignore it before AppKit checks in, since the other process may signal us as soon as it sees us.
+// SIGUSR1 and SIGUSR2 kill by default; ignore them before AppKit checks in, since the other process may signal us as soon as it sees us.
 signal(SIGUSR1, SIG_IGN)
+signal(SIGUSR2, SIG_IGN)
 
 let app = NSApplication.shared
 let delegate: NSApplicationDelegate = isSetupProcess ? SetupAppDelegate() : AppDelegate()
