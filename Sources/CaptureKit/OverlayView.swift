@@ -42,7 +42,8 @@ final class OverlayView: NSView {
     private let lens = CALayer()
     private let lensPixels = CALayer()
     private let lensContext: CGContext?
-    private let readout = CALayer()
+    private var readoutCursor: NSCursor?
+    private var readoutKey: [Int]?
     private var loupeShown = false
     private var commandDown = NSEvent.modifierFlags.contains(.command)
     private var pointer: NSPoint?
@@ -111,9 +112,7 @@ final class OverlayView: NSView {
         loupe.addSublayer(lens)
         loupe.addSublayer(ring)
 
-        readout.anchorPoint = .zero
-
-        for layer in [tint, border, highlight, loupe, readout] {
+        for layer in [tint, border, highlight, loupe] {
             layer.contentsScale = pixelScale
             root.addSublayer(layer)
         }
@@ -175,7 +174,7 @@ final class OverlayView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     var activeCursor: NSCursor {
-        mode == .region ? ScreenshotCursor.selection : ScreenshotCursor.window
+        mode == .region ? readoutCursor ?? ScreenshotCursor.selection : ScreenshotCursor.window
     }
 
     override func resetCursorRects() {
@@ -315,10 +314,10 @@ final class OverlayView: NSView {
 
         guard mode == .region, let pointer else {
             loupe.isHidden = true
-            readout.isHidden = true
+            readoutCursor = nil
+            readoutKey = nil
             return
         }
-        readout.isHidden = false
         let lines = if let selection {
             [Int((selection.width / pixelScale).rounded()), Int((selection.height / pixelScale).rounded())]
         } else {
@@ -351,46 +350,59 @@ final class OverlayView: NSView {
         Int((pixels / pixelScale).rounded(.down))
     }
 
+    // The readout is baked into the cursor image so WindowServer moves it with the hardware cursor;
+    // a layer beside the cursor trails it by at least a frame.
     private func layoutReadout(at point: NSPoint, values: [Int]) -> CGSize {
-        let size = drawReadout(values.map(String.init))
-        readout.bounds = CGRect(origin: .zero, size: size)
-
-        let offset = Self.readoutOffset
-        var x = point.x + offset.width
-        if x + size.width > bounds.maxX { x = point.x - offset.width - size.width }
-        var y = point.y - offset.height - size.height
-        if y < bounds.minY { y = point.y + offset.height }
-        readout.position = CGPoint(x: (x * pixelScale).rounded() / pixelScale, y: (y * pixelScale).rounded() / pixelScale)
-        return size
-    }
-
-    private func drawReadout(_ lines: [String]) -> CGSize {
         func line(_ text: String, _ color: CGColor) -> CTLine {
             CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
                 .font: Self.readoutFont, NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
             ]))
         }
-        let fills = lines.map { line($0, NSColor.black.cgColor) }
-        let halos = lines.map { line($0, NSColor(white: 1, alpha: 0.62).cgColor) }
+        let fills = values.map { line(String($0), NSColor.black.cgColor) }
+        let halos = values.map { line(String($0), NSColor(white: 1, alpha: 0.62).cgColor) }
         let width = fills.map { CTLineGetTypographicBounds($0, nil, nil, nil) }.max() ?? 0
         let size = CGSize(
             width: ceil(width) + 1,
-            height: ceil(Self.readoutBaseline + Self.readoutLineHeight * CGFloat(lines.count - 1) + 2)
+            height: ceil(Self.readoutBaseline + Self.readoutLineHeight * CGFloat(values.count - 1) + 2)
         )
-        guard let context = CGContext(
-            data: nil, width: Int(size.width * pixelScale), height: Int(size.height * pixelScale),
-            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return size }
-        context.scaleBy(x: pixelScale, y: pixelScale)
-        for (index, (fill, halo)) in zip(fills, halos).enumerated() {
-            let baseline = size.height - Self.readoutBaseline - Self.readoutLineHeight * CGFloat(index)
-            context.textPosition = CGPoint(x: 1, y: baseline - 1)
-            CTLineDraw(halo, context)
-            context.textPosition = CGPoint(x: 0, y: baseline)
-            CTLineDraw(fill, context)
+
+        let offset = Self.readoutOffset
+        let flipX = point.x + offset.width + size.width > bounds.maxX
+        let flipY = point.y - offset.height - size.height < bounds.minY
+        let key = values + [flipX ? 1 : 0, flipY ? 1 : 0]
+        guard key != readoutKey else { return size }
+        readoutKey = key
+
+        let snap = { (value: CGFloat) in (value * self.pixelScale).rounded() / self.pixelScale }
+        let text = CGRect(
+            x: snap(flipX ? -offset.width - size.width : offset.width),
+            y: snap(flipY ? offset.height : -offset.height - size.height),
+            width: size.width, height: size.height
+        )
+        let base = ScreenshotCursor.selection
+        let baseSize = base.image.size
+        let baseRect = CGRect(
+            x: -base.hotSpot.x, y: base.hotSpot.y - baseSize.height,
+            width: baseSize.width, height: baseSize.height
+        )
+        let canvas = baseRect.union(text).integral
+        let image = NSImage(size: canvas.size, flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.translateBy(x: -canvas.minX, y: -canvas.minY)
+            base.image.draw(in: baseRect)
+            context.textMatrix = .identity
+            for (index, (fill, halo)) in zip(fills, halos).enumerated() {
+                let baseline = text.maxY - Self.readoutBaseline - Self.readoutLineHeight * CGFloat(index)
+                context.textPosition = CGPoint(x: text.minX + 1, y: baseline - 1)
+                CTLineDraw(halo, context)
+                context.textPosition = CGPoint(x: text.minX, y: baseline)
+                CTLineDraw(fill, context)
+            }
+            return true
         }
-        readout.contents = context.makeImage()
+        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: -canvas.minX, y: canvas.maxY))
+        readoutCursor = cursor
+        cursor.set()
         return size
     }
 

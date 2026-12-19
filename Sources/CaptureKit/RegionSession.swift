@@ -25,10 +25,14 @@ final class RegionSession: OverlayViewDelegate {
             panel.onResignKey = { [weak self] in self?.checkStillKey() }
             panel.orderFrontRegardless()
         }
-        let point = NSEvent.mouseLocation
-        let start = panels.first { NSMouseInRect(point, $0.frame, false) } ?? panels.first
+        let start = panelUnderMouse
         start.map(focus)
-        ScreenshotCursor.selection.set()
+        (start?.overlay.activeCursor ?? ScreenshotCursor.selection).set()
+    }
+
+    private var panelUnderMouse: OverlayPanel? {
+        let point = NSEvent.mouseLocation
+        return panels.first { NSMouseInRect(point, $0.frame, false) } ?? panels.first
     }
 
     private func focus(_ panel: OverlayPanel) {
@@ -74,7 +78,7 @@ final class RegionSession: OverlayViewDelegate {
         mode = mode == .region ? .window : .region
         if mode == .window, windows == nil { windows = Self.pickableWindows() }
         for panel in panels { panel.overlay.mode = mode }
-        panels.first?.overlay.activeCursor.set()
+        panelUnderMouse?.overlay.activeCursor.set()
     }
 
     func overlay(_ view: OverlayView, didSelect pixelRect: CGRect) {
