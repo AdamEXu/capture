@@ -17,7 +17,8 @@ LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/Launc
 INSTALLED := /Applications/$(NAME).app
 
 # A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc signatures change every build.
-SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $$2; exit}'),-)
+# Pinned because the keychain holds two Apple Development certificates and the grant is tied to the leaf's CN.
+SIGN_IDENTITY ?= 2D61003594AAC15B8FAAEFB3FF99F79B019F2A1F
 
 .PHONY: all app run stop install zip clean
 
@@ -56,16 +57,22 @@ zip: app
 	ditto -c -k --keepParent $(APP) $(ZIP)
 	@echo "$(ZIP): $$(stat -f %z $(ZIP)) bytes"
 
+# The release bundle ID is the login item, so running it any other way leaves /Applications stale.
+ifeq ($(VARIANT),dev)
 run: app stop
 	open $(APP)
+else
+run: install
+endif
 
 stop:
 	-pkill -x $(NAME)
 	@for i in $$(seq 50); do pgrep -x $(NAME) >/dev/null || break; sleep 0.1; done
 
 install: app stop
-	if [ -e $(INSTALLED) ]; then /usr/bin/trash $(INSTALLED); fi
+	if [ -e $(INSTALLED) ]; then $(LSREGISTER) -u $(INSTALLED); /usr/bin/trash $(INSTALLED); fi
 	ditto $(APP) $(INSTALLED)
+	$(LSREGISTER) -u $(APP)
 	$(LSREGISTER) -f $(INSTALLED)
 	open $(INSTALLED)
 
