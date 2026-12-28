@@ -9,11 +9,12 @@ final class CaptureController: NSObject {
         case screen = 1
     }
 
-    private typealias Entry = @convention(c) (Int32, Bool, Double) -> Void
+    private typealias CaptureEntry = @convention(c) (Int32, Bool, Double) -> Void
+    private typealias SettingsEntry = @convention(c) () -> Void
 
     private let onNeedsPermission: () -> Void
     private var hotkeys: Hotkeys?
-    private var entry: Entry?
+    private var library: UnsafeMutableRawPointer?
 
     init(onNeedsPermission: @escaping () -> Void) {
         self.onNeedsPermission = onNeedsPermission
@@ -61,20 +62,28 @@ final class CaptureController: NSObject {
             onNeedsPermission()
             return
         }
-        loadEntry()?(kind.rawValue, toClipboard, time)
+        guard let symbol = symbol("capture_run") else { return }
+        unsafeBitCast(symbol, to: CaptureEntry.self)(kind.rawValue, toClipboard, time)
     }
 
-    // CaptureKit is a separate dylib so ScreenCaptureKit and the capture UI cost nothing until the first capture.
-    private func loadEntry() -> Entry? {
-        if let entry { return entry }
-        guard let url = Bundle.main.privateFrameworksURL?.appendingPathComponent("libCaptureKit.dylib"),
-              let handle = dlopen(url.path, RTLD_NOW | RTLD_LOCAL),
-              let symbol = dlsym(handle, "capture_run")
-        else {
+    func showSettings() {
+        guard let symbol = symbol("capture_show_settings") else { return }
+        unsafeBitCast(symbol, to: SettingsEntry.self)()
+    }
+
+    private func symbol(_ name: String) -> UnsafeMutableRawPointer? {
+        guard let library = loadLibrary(), let symbol = dlsym(library, name) else {
             Logger.capture.error("Could not load CaptureKit: \(dlerror().map { String(cString: $0) } ?? "no bundle")")
             return nil
         }
-        entry = unsafeBitCast(symbol, to: Entry.self)
-        return entry
+        return symbol
+    }
+
+    // CaptureKit is a separate dylib so ScreenCaptureKit and the capture UI cost nothing until first used.
+    private func loadLibrary() -> UnsafeMutableRawPointer? {
+        if let library { return library }
+        guard let url = Bundle.main.privateFrameworksURL?.appendingPathComponent("libCaptureKit.dylib") else { return nil }
+        library = dlopen(url.path, RTLD_NOW | RTLD_LOCAL)
+        return library
     }
 }

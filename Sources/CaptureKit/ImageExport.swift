@@ -23,6 +23,11 @@ enum ImageExport {
     static let format = ImageFormat.png
     private static let queue = DispatchQueue(label: "capture.export", qos: .userInitiated)
 
+    static func perform(_ exports: ExportSet, for capture: Capture) {
+        if exports.contains(.save) { save(capture) }
+        if exports.contains(.copy) { copy(capture) }
+    }
+
     static func copy(_ capture: Capture) {
         let image = capture.image, scale = capture.scale
         queue.async {

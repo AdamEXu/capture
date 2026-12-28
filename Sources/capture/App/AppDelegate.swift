@@ -9,11 +9,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let capture = CaptureController { [weak self] in self?.setup.show() }
         self.capture = capture
-        statusItem = StatusItemController(captureItems: capture.menuItems()) { [weak self] in self?.setup.show() }
+        statusItem = StatusItemController(
+            captureItems: capture.menuItems(),
+            onSettings: { capture.showSettings() },
+            onSetup: { [weak self] in self?.setup.show() }
+        )
         if !SetupState.isComplete { setup.show() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        guard !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }) else { return }
         setup.bringToFront()
     }
 

@@ -23,25 +23,29 @@ extension NSScreen {
         let point = NSEvent.mouseLocation
         return screens.first { NSMouseInRect(point, $0.frame, false) } ?? main
     }
+
+    static func resolving(displayID: CGDirectDisplayID?) -> NSScreen? {
+        displayID.flatMap { id in screens.first { $0.displayID == id } } ?? main ?? screens.first
+    }
 }
 
 @MainActor
 enum ScreenGrabber {
-    private static let statusItemLayer = Int(CGWindowLevelForKey(.statusWindow))
+    private static let capturedOwnLayers: Set = [Int(CGWindowLevelForKey(.normalWindow)), Int(CGWindowLevelForKey(.statusWindow))]
 
     private static func content() async throws -> SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
 
     // captureImage(in:) is about four times faster than a filtered capture but cannot leave windows out,
-    // so it is used only when none of ours (other than status items) are on screen.
+    // so it is used only when no preview or overlay of ours is on screen.
     static func freeze(_ screens: [NSScreen]) async -> [FrozenDisplay] {
         var pending: [(screen: NSScreen, task: Task<CGImage?, Never>)] = []
         if ownWindowsOnScreen() {
             guard let content = try? await content() else { return [] }
             let pid = ProcessInfo.processInfo.processIdentifier
             let ownWindows = content.windows.filter {
-                $0.owningApplication?.processID == pid && $0.windowLayer != statusItemLayer
+                $0.owningApplication?.processID == pid && !capturedOwnLayers.contains($0.windowLayer)
             }
             for screen in screens {
                 guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else { continue }
@@ -73,7 +77,7 @@ enum ScreenGrabber {
         guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[CFString: Any]] else { return true }
         let pid = ProcessInfo.processInfo.processIdentifier
         return windows.contains {
-            $0[kCGWindowOwnerPID] as? pid_t == pid && $0[kCGWindowLayer] as? Int != statusItemLayer
+            $0[kCGWindowOwnerPID] as? pid_t == pid && !(($0[kCGWindowLayer] as? Int).map(capturedOwnLayers.contains) ?? false)
         }
     }
 

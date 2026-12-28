@@ -30,6 +30,8 @@ final class RegionSession: OverlayViewDelegate {
         (start?.overlay.activeCursor ?? ScreenshotCursor.selection).set()
     }
 
+    func cancel() {}
+
     private var panelUnderMouse: OverlayPanel? {
         let point = NSEvent.mouseLocation
         return panels.first { NSMouseInRect(point, $0.frame, false) } ?? panels.first

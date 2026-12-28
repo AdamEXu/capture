@@ -12,13 +12,27 @@ public func captureRun(_ kind: Int32, _ toClipboard: Bool, _ triggeredAt: Double
     }
 }
 
+@_cdecl("capture_show_settings")
+public func captureShowSettings() {
+    MainActor.assumeIsolated {
+        SettingsWindowController.shared.show()
+    }
+}
+
 @MainActor
 final class Coordinator {
     static let shared = Coordinator()
 
     private var busy = false
     private var session: RegionSession?
-    private var result: ResultPanel?
+    private var result: PreviewPanel?
+    private var generation = 0
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensDidChange() }
+        }
+    }
 
     func start(region: Bool, toClipboard: Bool, triggeredAt: TimeInterval) {
         guard !busy else { return }
@@ -27,8 +41,13 @@ final class Coordinator {
         busy = true
         ImageExport.purgeDragFiles(olderThan: 600)
         let date = Date()
+        let generation = generation
         Task { @MainActor in
             let frozen = await ScreenGrabber.freeze(screens)
+            guard generation == self.generation else {
+                busy = false
+                return
+            }
             guard let first = frozen.first else {
                 Logger.capture.error("Screen capture returned no images")
                 busy = false
@@ -56,14 +75,23 @@ final class Coordinator {
             ImageExport.copy(capture)
             return
         }
-        if let previous = result {
-            ImageExport.save(previous.capture)
-            previous.close()
+        result?.resolveForReplacement()
+        let settings = SettingsStore.shared.settings
+        if settings.hideDelay == .immediately {
+            ImageExport.perform(settings.timeoutAction.exports, for: capture)
+            return
         }
-        let panel = ResultPanel(capture: capture) { [weak self] panel in
+        let panel = PreviewPanel(capture: capture, store: .shared) { [weak self] panel in
             if self?.result === panel { self?.result = nil }
         }
         result = panel
         panel.show()
+    }
+
+    // The frozen images and overlay frames belong to the old arrangement, so a capture in progress is dropped.
+    private func screensDidChange() {
+        generation += 1
+        session?.cancel()
+        result?.screensDidChange()
     }
 }

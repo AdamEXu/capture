@@ -1,17 +1,23 @@
 import AppKit
 
 @MainActor
-final class ResultPanel: NSObject {
-    private static let thumbnailBounds = CGSize(width: 220, height: 140)
+final class PreviewPanel: NSObject {
+    private static let contentWidth: CGFloat = 220
     private static let margin: CGFloat = 16
 
     let capture: Capture
     private let panel: KeyPanel
-    private let onClose: (ResultPanel) -> Void
+    private let displayID: CGDirectDisplayID?
+    private let store: SettingsStore
+    private let onClose: (PreviewPanel) -> Void
+    private var disposition = CaptureDisposition()
+    private var closed = false
     private var dragFile: PendingFile?
 
-    init(capture: Capture, onClose: @escaping (ResultPanel) -> Void) {
+    init(capture: Capture, store: SettingsStore, onClose: @escaping (PreviewPanel) -> Void) {
         self.capture = capture
+        self.store = store
+        displayID = capture.screen.displayID
         self.onClose = onClose
         panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
@@ -32,15 +38,30 @@ final class ResultPanel: NSObject {
     }
 
     func show() {
-        let visible = capture.screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.margin - panel.frame.width, y: visible.minY + Self.margin))
+        place()
         panel.orderFrontRegardless()
     }
 
     func close() {
+        guard !closed else { return }
+        closed = true
         panel.orderOut(nil)
         panel.contentView = nil
         onClose(self)
+    }
+
+    func resolveForReplacement() {
+        ImageExport.perform(disposition.exportsOnReplacement, for: capture)
+        close()
+    }
+
+    func screensDidChange() {
+        place()
+    }
+
+    private func place() {
+        guard let visible = NSScreen.resolving(displayID: displayID)?.visibleFrame else { return }
+        panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.margin - panel.frame.width, y: visible.minY + Self.margin))
     }
 
     private func makeContent() -> (NSView, CGSize) {
@@ -53,7 +74,7 @@ final class ResultPanel: NSObject {
         thumbnail.layer?.cornerRadius = 8
         thumbnail.layer?.cornerCurve = .continuous
         thumbnail.layer?.masksToBounds = true
-        let size = thumbnailSize()
+        let size = PreviewLayout.thumbnailSize(pixelWidth: capture.image.width, pixelHeight: capture.image.height, scale: capture.scale)
         thumbnail.widthAnchor.constraint(equalToConstant: size.width).isActive = true
         thumbnail.heightAnchor.constraint(equalToConstant: size.height).isActive = true
         thumbnail.setAccessibilityLabel("Capture preview")
@@ -69,14 +90,14 @@ final class ResultPanel: NSObject {
         let actions = NSStackView(views: [copy.view, save.view])
         actions.spacing = 8
         actions.addView(discard.view, in: .trailing)
-        actions.widthAnchor.constraint(equalToConstant: Self.thumbnailBounds.width).isActive = true
+        actions.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
 
         let stack = NSStackView(views: [thumbnail, actions])
         stack.orientation = .vertical
         stack.spacing = 10
         stack.alignment = .centerX
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        stack.widthAnchor.constraint(equalToConstant: Self.thumbnailBounds.width + 20).isActive = true
+        stack.widthAnchor.constraint(equalToConstant: Self.contentWidth + 20).isActive = true
 
         let glass = NSGlassEffectView()
         glass.cornerRadius = 20
@@ -100,14 +121,6 @@ final class ResultPanel: NSObject {
         return item
     }
 
-    private func thumbnailSize() -> CGSize {
-        let bounds = Self.thumbnailBounds
-        let width = CGFloat(capture.image.width) / capture.scale
-        let height = CGFloat(capture.image.height) / capture.scale
-        let fit = min(bounds.width / width, bounds.height / height, 1)
-        return CGSize(width: max((width * fit).rounded(), 24), height: max((height * fit).rounded(), 24))
-    }
-
     // Lucide "x", drawn so the panel does not load the SF Symbols catalog.
     private static func closeIcon() -> NSImage {
         let image = NSImage(size: NSSize(width: 14, height: 14), flipped: true) { rect in
@@ -129,11 +142,13 @@ final class ResultPanel: NSObject {
 
     @objc private func copyImage() {
         ImageExport.copy(capture)
+        disposition.copied = true
         close()
     }
 
     @objc private func saveImage() {
         ImageExport.save(capture)
+        disposition.saved = true
         close()
     }
 

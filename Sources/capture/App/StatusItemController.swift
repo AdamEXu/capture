@@ -3,11 +3,13 @@ import AppKit
 @MainActor
 final class StatusItemController: NSObject {
     private let item: NSStatusItem
+    private let onSettings: () -> Void
     private let onSetup: () -> Void
     private let captureItems: [NSMenuItem]
 
-    init(captureItems: [NSMenuItem], onSetup: @escaping () -> Void) {
+    init(captureItems: [NSMenuItem], onSettings: @escaping () -> Void, onSetup: @escaping () -> Void) {
         self.captureItems = captureItems
+        self.onSettings = onSettings
         self.onSetup = onSetup
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
@@ -24,6 +26,10 @@ final class StatusItemController: NSObject {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit capture", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
+    }
+
+    @objc private func openSettings() {
+        onSettings()
     }
 
     @objc private func openSetup() {
