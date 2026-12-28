@@ -5,24 +5,23 @@ final class StatusItemController: NSObject {
     private let item: NSStatusItem
     private let onSettings: () -> Void
     private let onSetup: () -> Void
-    private let captureItems: [NSMenuItem]
 
     init(captureItems: [NSMenuItem], onSettings: @escaping () -> Void, onSetup: @escaping () -> Void) {
-        self.captureItems = captureItems
         self.onSettings = onSettings
         self.onSetup = onSetup
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         item.button?.image = StatusIcon.make()
         item.button?.setAccessibilityLabel("capture")
-        item.menu = makeMenu()
+        item.menu = Self.makeMenu(captureItems: captureItems, target: self)
     }
 
-    private func makeMenu() -> NSMenu {
+    static func makeMenu(captureItems: [NSMenuItem], target: AnyObject?) -> NSMenu {
         let menu = NSMenu()
         captureItems.forEach(menu.addItem)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Setup…", action: #selector(openSetup), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = target
+        menu.addItem(withTitle: "Setup…", action: #selector(openSetup), keyEquivalent: "").target = target
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit capture", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
