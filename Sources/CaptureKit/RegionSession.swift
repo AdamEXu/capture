@@ -111,10 +111,8 @@ final class RegionSession: OverlayViewDelegate {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]],
               let primaryHeight = NSScreen.screens.first?.frame.height
         else { return [] }
-        let pid = ProcessInfo.processInfo.processIdentifier
         return info.compactMap { entry in
             guard entry[kCGWindowLayer] as? Int == 0,
-                  entry[kCGWindowOwnerPID] as? pid_t != pid,
                   (entry[kCGWindowAlpha] as? Double ?? 1) > 0,
                   let id = entry[kCGWindowNumber] as? CGWindowID,
                   let bounds = entry[kCGWindowBounds] as? NSDictionary,
