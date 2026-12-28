@@ -2,23 +2,44 @@ import AppKit
 
 @MainActor
 final class PreviewPanel: NSObject {
-    private static let contentWidth: CGFloat = 220
     private static let margin: CGFloat = 16
 
     let capture: Capture
+    let view: PreviewView
     private let panel: KeyPanel
     private let displayID: CGDirectDisplayID?
     private let store: SettingsStore
+    private let export: @MainActor (ExportSet, Capture) -> Void
     private let onClose: (PreviewPanel) -> Void
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    private var settings: CaptureSettings
+    private var observation: SettingsObservation?
     private var disposition = CaptureDisposition()
+    private var hover = HoverRule()
+    private var clickGuard = ClickGuard()
+    private var clock = AutoHideClock()
+    private var hideTimer: Timer?
+    private var openMenu: NSMenu?
+    private var isDragging = false
     private var closed = false
     private var dragFile: PendingFile?
 
-    init(capture: Capture, store: SettingsStore, onClose: @escaping (PreviewPanel) -> Void) {
+    init(
+        capture: Capture, store: SettingsStore,
+        export: @escaping @MainActor (ExportSet, Capture) -> Void = { ImageExport.perform($0, for: $1) },
+        onClose: @escaping (PreviewPanel) -> Void
+    ) {
         self.capture = capture
         self.store = store
-        displayID = capture.screen.displayID
+        self.export = export
         self.onClose = onClose
+        settings = store.settings
+        displayID = capture.screen.displayID
+        view = PreviewView(
+            image: capture.image,
+            imageSize: PreviewLayout.thumbnailSize(pixelWidth: capture.image.width, pixelHeight: capture.image.height, scale: capture.scale),
+            metrics: .standard, corners: settings.corners, mode: .panel
+        )
         panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         panel.level = .floating
@@ -32,31 +53,118 @@ final class PreviewPanel: NSObject {
         panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.animationBehavior = .none
         panel.isMovableByWindowBackground = true
-        let (content, size) = makeContent()
-        panel.contentView = content
-        panel.setContentSize(size)
+        panel.setContentSize(view.panelSize)
+        panel.contentView = view
+        panel.onContextClick = { [weak self] in self?.showMenu(for: $0) }
+        panel.onShortcut = { [weak self] in self?.perform($0) }
+        connectView()
+        observation = store.observe { [weak self] in self?.settingsDidChange(to: $0) }
     }
 
     func show() {
         place()
+        hover.park(at: pointer())
+        clock.start(after: settings.hideDelay.interval, at: Self.now)
+        scheduleHide()
         panel.orderFrontRegardless()
     }
 
     func close() {
         guard !closed else { return }
         closed = true
+        observation?.cancel()
+        hideTimer?.invalidate()
+        openMenu?.cancelTracking()
         panel.orderOut(nil)
         panel.contentView = nil
         onClose(self)
     }
 
     func resolveForReplacement() {
-        ImageExport.perform(disposition.exportsOnReplacement, for: capture)
+        export(disposition.exportsOnReplacement, capture)
         close()
     }
 
     func screensDidChange() {
         place()
+        hover.park(at: pointer())
+        pointerMoved()
+    }
+
+    func perform(_ action: PreviewAction) {
+        guard !closed else { return }
+        switch action {
+        case .save:
+            if !disposition.saved { export(.save, capture) }
+            disposition.saved = true
+        case .copy:
+            export(.copy, capture)
+            disposition.copied = true
+        case .discard:
+            close()
+            return
+        }
+        view.showConfirmation(for: action)
+    }
+
+    func timeRanOut() {
+        guard !closed else { return }
+        export(disposition.exportsOnTimeout(store.settings.timeoutAction), capture)
+        close()
+    }
+
+    func pointerMoved() {
+        guard !closed, openMenu == nil, !isDragging else { return }
+        let point = pointer()
+        clickGuard.pointerMoved(to: point)
+        let wasHovered = hover.isHovered
+        hover.pointerMoved(to: point, resting: anchored(view.restingSize), hovered: anchored(view.intrinsicContentSize))
+        guard hover.isHovered != wasHovered else { return }
+        if hover.isHovered {
+            pauseHiding(for: .hover)
+        } else {
+            resumeHiding(from: .hover)
+        }
+        view.setRevealed(hover.isHovered)
+    }
+
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for action in PreviewAction.allCases {
+            let item = NSMenuItem(title: action.title, action: #selector(performMenuItem), keyEquivalent: "")
+            item.representedObject = action
+            item.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: "")
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        settings.target = self
+        menu.addItem(settings)
+        return menu
+    }
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func connectView() {
+        view.onAction = { [weak self] in self?.perform($0) }
+        view.canPress = { [weak self] in self?.canPress($0) == true }
+        view.onPointer = { [weak self] in self?.pointerMoved() }
+        view.onResize = { [weak self] in self?.resize(to: $0) }
+        view.onLayoutBegan = { [weak self] in self?.clickGuard.layoutBegan() }
+        view.onLayoutSettled = { [weak self] in self?.layoutSettled() }
+        view.thumbnail.onPress = { [weak self] in self?.prepareDragFile() }
+        view.thumbnail.dragItem = { [weak self] in self?.makeDragItem() }
+        view.thumbnail.onDragBegan = { [weak self] in self?.dragBegan() }
+        view.thumbnail.onDragEnded = { [weak self] in self?.dragEnded(dropped: $0) }
+        view.thumbnail.setAccessibilityCustomActions(PreviewAction.allCases.map { action in
+            NSAccessibilityCustomAction(name: action.title) { [weak self] in
+                self?.perform(action)
+                return true
+            }
+        })
     }
 
     private func place() {
@@ -64,45 +172,95 @@ final class PreviewPanel: NSObject {
         panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.margin - panel.frame.width, y: visible.minY + Self.margin))
     }
 
-    private func makeContent() -> (NSView, CGSize) {
-        let thumbnail = ThumbnailView(image: NSImage(cgImage: capture.image, size: .zero))
-        thumbnail.onPress = { [weak self] in self?.prepareDragFile() }
-        thumbnail.dragItem = { [weak self] in self?.makeDragItem() }
-        thumbnail.onDrop = { [weak self] in DispatchQueue.main.async { self?.close() } }
-        thumbnail.imageScaling = .scaleProportionallyUpOrDown
-        thumbnail.wantsLayer = true
-        thumbnail.layer?.cornerRadius = 8
-        thumbnail.layer?.cornerCurve = .continuous
-        thumbnail.layer?.masksToBounds = true
-        let size = PreviewLayout.thumbnailSize(pixelWidth: capture.image.width, pixelHeight: capture.image.height, scale: capture.scale)
-        thumbnail.widthAnchor.constraint(equalToConstant: size.width).isActive = true
-        thumbnail.heightAnchor.constraint(equalToConstant: size.height).isActive = true
-        thumbnail.setAccessibilityLabel("Capture preview")
+    private func resize(to size: CGSize) {
+        panel.setFrame(anchored(size), display: true)
+    }
 
-        let copy = GlassButton.make(title: "Copy", target: self, action: #selector(copyImage), key: "c", modifiers: .command)
-        let save = GlassButton.make(title: "Save", target: self, action: #selector(saveImage), key: "s", modifiers: .command)
-        let discard = GlassButton.make(image: Self.closeIcon(), target: self, action: #selector(discard), key: "\u{1b}", modifiers: [])
-        discard.control.setAccessibilityLabel("Discard")
-        discard.control.toolTip = "Discard (Esc)"
-        copy.control.toolTip = "Copy (⌘C)"
-        save.control.toolTip = "Save to Desktop (⌘S)"
+    private func anchored(_ size: CGSize) -> CGRect {
+        CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height)
+    }
 
-        let actions = NSStackView(views: [copy.view, save.view])
-        actions.spacing = 8
-        actions.addView(discard.view, in: .trailing)
-        actions.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
+    private func layoutSettled() {
+        clickGuard.layoutSettled(pointer: pointer(), buttons: view.targetButtons.map { button in
+            (button.corner, panel.convertToScreen(view.convert(button.frame, to: nil)))
+        })
+        if hover.isHovered { pointerMoved() }
+    }
 
-        let stack = NSStackView(views: [thumbnail, actions])
-        stack.orientation = .vertical
-        stack.spacing = 10
-        stack.alignment = .centerX
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        stack.widthAnchor.constraint(equalToConstant: Self.contentWidth + 20).isActive = true
+    private func canPress(_ corner: PreviewCorner) -> Bool {
+        clickGuard.pointerMoved(to: pointer())
+        return hover.isHovered && clickGuard.allows(corner)
+    }
 
-        let glass = NSGlassEffectView()
-        glass.cornerRadius = 20
-        glass.contentView = stack
-        return (glass, stack.fittingSize)
+    private func settingsDidChange(to new: CaptureSettings) {
+        let old = settings
+        settings = new
+        if new.corners != old.corners {
+            view.corners = new.corners
+            hover.park(at: pointer())
+        }
+        guard new.hideDelay != old.hideDelay else { return }
+        if new.hideDelay == .immediately {
+            timeRanOut()
+        } else {
+            clock.start(after: new.hideDelay.interval, at: Self.now)
+            scheduleHide()
+        }
+    }
+
+    private func pauseHiding(for reason: AutoHideClock.PauseReason) {
+        clock.pause(for: reason, at: Self.now)
+        scheduleHide()
+    }
+
+    private func resumeHiding(from reason: AutoHideClock.PauseReason) {
+        clock.resume(from: reason, at: Self.now)
+        scheduleHide()
+    }
+
+    private func scheduleHide() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+        guard !closed, let fireTime = clock.fireTime else { return }
+        let timer = Timer(timeInterval: max(fireTime - Self.now, 0), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.timeRanOut() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hideTimer = timer
+    }
+
+    private func showMenu(for event: NSEvent) {
+        guard openMenu == nil else { return }
+        let menu = makeMenu()
+        openMenu = menu
+        pauseHiding(for: .menu)
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        openMenu = nil
+        resumeHiding(from: .menu)
+        pointerMoved()
+    }
+
+    @objc private func performMenuItem(_ item: NSMenuItem) {
+        if let action = item.representedObject as? PreviewAction { perform(action) }
+    }
+
+    @objc private func openSettings() {
+        SettingsWindowController.shared.show()
+    }
+
+    private func dragBegan() {
+        isDragging = true
+        pauseHiding(for: .drag)
+    }
+
+    private func dragEnded(dropped: Bool) {
+        isDragging = false
+        if dropped {
+            DispatchQueue.main.async { self.close() }
+        } else {
+            resumeHiding(from: .drag)
+            pointerMoved()
+        }
     }
 
     private func prepareDragFile() {
@@ -120,130 +278,39 @@ final class PreviewPanel: NSObject {
         item.setData(file.data, forType: .png)
         return item
     }
-
-    // Lucide "x", drawn so the panel does not load the SF Symbols catalog.
-    private static func closeIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: true) { rect in
-            let scale = rect.width / 24
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: 18 * scale, y: 6 * scale))
-            path.line(to: NSPoint(x: 6 * scale, y: 18 * scale))
-            path.move(to: NSPoint(x: 6 * scale, y: 6 * scale))
-            path.line(to: NSPoint(x: 18 * scale, y: 18 * scale))
-            path.lineWidth = 2 * scale
-            path.lineCapStyle = .round
-            path.stroke()
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = "Discard"
-        return image
-    }
-
-    @objc private func copyImage() {
-        ImageExport.copy(capture)
-        disposition.copied = true
-        close()
-    }
-
-    @objc private func saveImage() {
-        ImageExport.save(capture)
-        disposition.saved = true
-        close()
-    }
-
-    @objc private func discard() {
-        close()
-    }
 }
 
-// `.glass` bezels draw flat and dimmed unless their window has key appearance, and this panel
-// stays non-key so the frontmost app keeps typing focus. Overriding AppKit's private
-// `hasKeyAppearance` changes drawing only; keyboard focus still follows real key status. If AppKit
-// drops the selector, buttons fall back to NSGlassEffectView, which ignores key state.
+// Liquid Glass loses its bright rim unless its window has key appearance, and this panel stays
+// non-key so the frontmost app keeps typing focus. Overriding AppKit's private `hasKeyAppearance`
+// changes drawing only; keyboard focus still follows real key status.
 private final class KeyPanel: NSPanel {
-    static let canShowKeyAppearance = NSWindow.instancesRespond(to: NSSelectorFromString("hasKeyAppearance"))
+    var onContextClick: ((NSEvent) -> Void)?
+    var onShortcut: ((PreviewAction) -> Void)?
 
     override var canBecomeKey: Bool { true }
 
     @objc func hasKeyAppearance() -> Bool { true }
-}
 
-@MainActor
-private enum GlassButton {
-    static func make(title: String = "", image: NSImage? = nil, target: AnyObject, action: Selector, key: String, modifiers: NSEvent.ModifierFlags) -> (view: NSView, control: NSButton) {
-        let control = PressButton(title: title, target: target, action: action)
-        control.image = image
-        control.imagePosition = image == nil ? .noImage : .imageOnly
-        control.keyEquivalent = key
-        control.keyEquivalentModifierMask = modifiers
-        if KeyPanel.canShowKeyAppearance {
-            control.bezelStyle = .glass
-            return (control, control)
-        }
-        control.isBordered = false
-        control.contentTintColor = .labelColor
-        control.widthAnchor.constraint(equalToConstant: control.intrinsicContentSize.width + 20).isActive = true
-        control.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        let glass = NSGlassEffectView()
-        glass.cornerRadius = 6
-        glass.contentView = control
-        return (glass, control)
-    }
-}
-
-private final class PressButton: NSButton {
-    override var needsPanelToBecomeKey: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-private final class ThumbnailView: NSImageView, NSDraggingSource {
-    private static let dragThreshold: CGFloat = 4
-
-    var onPress: (() -> Void)?
-    var dragItem: (() -> NSPasteboardItem?)?
-    var onDrop: (() -> Void)?
-    private var pressEvent: NSEvent?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override var needsPanelToBecomeKey: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        pressEvent = event
-        onPress?()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let press = pressEvent else { return }
-        let start = press.locationInWindow, point = event.locationInWindow
-        guard hypot(point.x - start.x, point.y - start.y) >= Self.dragThreshold else { return }
-        pressEvent = nil
-        guard let item = dragItem?() else { return }
-        let dragging = NSDraggingItem(pasteboardWriter: item)
-        dragging.setDraggingFrame(bounds, contents: dragImage())
-        beginDraggingSession(with: [dragging], event: press, source: self)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        pressEvent = nil
-    }
-
-    private func dragImage() -> NSImage? {
-        guard let image else { return nil }
-        let radius = layer?.cornerRadius ?? 0
-        return NSImage(size: bounds.size, flipped: false) { rect in
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
-            image.draw(in: rect)
-            return true
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            onContextClick?(event)
+        } else {
+            super.sendEvent(event)
         }
     }
 
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        switch (event.charactersIgnoringModifiers, modifiers) {
+        case ("c", .command): onShortcut?(.copy)
+        case ("s", .command): onShortcut?(.save)
+        case ("\u{1b}", []): onShortcut?(.discard)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
     }
 
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        if operation != [] { onDrop?() }
+    override func cancelOperation(_ sender: Any?) {
+        onShortcut?(.discard)
     }
 }
