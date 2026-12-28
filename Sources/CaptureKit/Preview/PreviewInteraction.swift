@@ -1,6 +1,7 @@
-import CoreGraphics
+import Foundation
 
 // Both frames are where the panel will come to rest, never the animated ones, so growing and shrinking cannot flicker.
+// A pointer on the row just below a frame reports exactly its minY, which CGRect.contains would count as inside.
 struct HoverRule: Equatable, Sendable {
     private(set) var isHovered = false
     private var parked: CGPoint?
@@ -11,9 +12,9 @@ struct HoverRule: Equatable, Sendable {
 
     mutating func pointerMoved(to point: CGPoint, resting: CGRect, hovered: CGRect) {
         if isHovered {
-            isHovered = hovered.contains(point)
+            isHovered = NSMouseInRect(point, hovered, false)
         } else if point != parked {
-            isHovered = resting.contains(point)
+            isHovered = NSMouseInRect(point, resting, false)
         }
         if point != parked { parked = nil }
     }
@@ -35,7 +36,7 @@ struct ClickGuard: Equatable, Sendable {
         guard isMoving else { return }
         isMoving = false
         settlePoint = pointer
-        held = Set(buttons.filter { $0.frame.contains(pointer) }.map(\.corner))
+        held = Set(buttons.filter { NSMouseInRect(pointer, $0.frame, false) }.map(\.corner))
     }
 
     mutating func pointerMoved(to point: CGPoint) {

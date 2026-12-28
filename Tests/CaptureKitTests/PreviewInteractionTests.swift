@@ -25,6 +25,17 @@ struct HoverRuleTests {
         #expect(!rule.isHovered)
     }
 
+    @Test func theRowBelowTheFrameIsOutside() {
+        let frame = CGRect(x: 100, y: 16, width: 100, height: 50)
+        var rule = HoverRule()
+        rule.pointerMoved(to: CGPoint(x: 150, y: 16), resting: frame, hovered: frame)
+        #expect(!rule.isHovered)
+        rule.pointerMoved(to: CGPoint(x: 150, y: 66), resting: frame, hovered: frame)
+        #expect(rule.isHovered)
+        rule.pointerMoved(to: CGPoint(x: 150, y: 16), resting: frame, hovered: frame)
+        #expect(!rule.isHovered)
+    }
+
     @Test func aParkedPointerDoesNotStartHover() {
         let point = CGPoint(x: 150, y: 20)
         var rule = HoverRule()
