@@ -7,7 +7,9 @@ struct RegionSessionTests {
     @Test func cancelCompletesOnceWithNil() {
         var results: [Capture?] = []
         let session = RegionSession(displays: [], date: Date()) { results.append($0) }
+        #expect(session.isSelecting)
         session.cancel()
+        #expect(!session.isSelecting)
         session.cancel()
         #expect(results.count == 1)
         #expect(results.first.map { $0 == nil } == true)

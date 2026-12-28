@@ -54,6 +54,7 @@ final class Coordinator {
         self.export = export
         self.alerts = AlertQueue(presenter: alerts)
         self.present = present
+        self.alerts.onChange = { [weak self] in self?.updateHolds() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.screensDidChange() }
         }
@@ -81,8 +82,7 @@ final class Coordinator {
                     self.session = nil
                     self.captureEnded(with: capture, toClipboard: toClipboard)
                 }
-                self.session = session
-                session.show()
+                beginSelecting(in: session)
             } else {
                 captureEnded(with: Capture(image: first.image, scale: first.scale, screen: first.screen, date: date), toClipboard: toClipboard)
             }
@@ -96,6 +96,12 @@ final class Coordinator {
         alerts.isHeld = true
     }
 
+    func beginSelecting(in session: RegionSession) {
+        self.session = session
+        session.show()
+        continueQuit()
+    }
+
     func captureEnded(with capture: Capture?, toClipboard: Bool) {
         busy = false
         if let capture { deliver(capture, toClipboard: toClipboard) }
@@ -105,27 +111,22 @@ final class Coordinator {
 
     func deliver(_ capture: Capture, toClipboard: Bool) {
         if toClipboard {
-            runExport(.copy, capture) { _ in }
+            exportWithoutPreview(.copy, capture)
             return
         }
         result?.resolveForReplacement()
         let settings = store.settings
         if settings.hideDelay == .immediately {
-            let exports = settings.timeoutAction.exports
-            runExport(exports, capture) { failure in
-                guard let failure else { return }
-                var disposition = CaptureDisposition()
-                disposition.record(exports.subtracting(failure.exports))
-                self.reportLoss(of: capture, disposition, failure)
-            }
+            exportWithoutPreview(settings.timeoutAction.exports, capture)
             return
         }
         result = openPreview(of: capture)
     }
 
     func prepareToQuit(then reply: @escaping (Bool) -> Void) -> Bool {
-        guard exportsInFlight > 0 || !alerts.isIdle || unhandledPreview != nil else { return true }
+        guard exportsInFlight > 0 || isGrabbing || !alerts.isIdle || unhandledPreview != nil else { return true }
         quitReply = reply
+        updateHolds()
         continueQuit()
         return false
     }
@@ -134,15 +135,23 @@ final class Coordinator {
         previews.first { !$0.disposition.isHandled }
     }
 
+    // An overlay still waiting for a selection holds no screenshot yet.
+    private var isGrabbing: Bool { busy && session?.isSelecting != true }
+
+    // An alert keeps clicks from every preview, so none may time out behind it.
+    private func updateHolds() {
+        let held = quitReply != nil || !alerts.isIdle
+        previews.forEach { $0.holdForAlert(held) }
+    }
+
     private func continueQuit() {
-        guard quitReply != nil, exportsInFlight == 0, alerts.isIdle else { return }
+        guard quitReply != nil, exportsInFlight == 0, !isGrabbing, alerts.isIdle else { return }
         guard let preview = unhandledPreview else { return finishQuit(true) }
         guard !busy else { return }
-        previews.forEach { $0.holdForQuit(true) }
         alerts.ask(.unsaved) { choice in
             switch choice {
             case .keep: preview.saveBeforeQuit()
-            case .discard: preview.discard()
+            case .discard: preview.close()
             }
             self.continueQuit()
         }
@@ -151,7 +160,7 @@ final class Coordinator {
     private func finishQuit(_ quits: Bool) {
         guard let reply = quitReply else { return }
         quitReply = nil
-        if !quits { previews.forEach { $0.holdForQuit(false) } }
+        updateHolds()
         reply(quits)
     }
 
@@ -161,6 +170,15 @@ final class Coordinator {
             self.exportsInFlight -= 1
             onFinish(failure)
             self.continueQuit()
+        }
+    }
+
+    private func exportWithoutPreview(_ exports: ExportSet, _ capture: Capture) {
+        runExport(exports, capture) { failure in
+            guard let failure else { return }
+            var disposition = CaptureDisposition()
+            disposition.record(exports.subtracting(failure.exports))
+            self.reportLoss(of: capture, disposition, failure)
         }
     }
 
@@ -190,6 +208,7 @@ final class Coordinator {
         )
         panel.place(avoiding: previews.map(\.footprint))
         previews.append(panel)
+        updateHolds()
         present(panel)
         return panel
     }

@@ -21,13 +21,14 @@ final class PreviewPanel: NSObject {
     private(set) var disposition: CaptureDisposition
     private var hover = HoverRule()
     private var clickGuard = ClickGuard()
-    private var clock = AutoHideClock()
+    private(set) var clock = AutoHideClock()
     private var hideTimer: Timer?
     private var closing: Closing?
     private var closeTimer: Timer?
     private var exportsInFlight = 0
     private var losses = ExportFailure()
-    private var isUnwanted = false
+    private var unresolved: ExportSet = []
+    private var wasDraggedOut = false
     private var openMenu: NSMenu?
     private var isDragging = false
     private var closed = false
@@ -103,11 +104,6 @@ final class PreviewPanel: NSObject {
         onClose(self)
     }
 
-    func discard() {
-        isUnwanted = true
-        close()
-    }
-
     func resolveForReplacement() {
         close(exporting: disposition.exportsOnReplacement)
     }
@@ -116,11 +112,11 @@ final class PreviewPanel: NSObject {
         close(exporting: .save)
     }
 
-    func holdForQuit(_ held: Bool) {
+    func holdForAlert(_ held: Bool) {
         if held {
-            pauseHiding(for: .quit)
+            pauseHiding(for: .alert)
         } else {
-            resumeHiding(from: .quit)
+            resumeHiding(from: .alert)
         }
     }
 
@@ -138,7 +134,7 @@ final class PreviewPanel: NSObject {
         case .copy:
             exportNow(.copy)
         case .discard:
-            discard()
+            close()
             return
         }
         if settings.closesAfterExport { closeAfterConfirming(action) }
@@ -161,13 +157,22 @@ final class PreviewPanel: NSObject {
     private func exportEnded(_ exports: ExportSet, failure: ExportFailure?) {
         exportsInFlight -= 1
         let failed = failure?.exports ?? []
+        let finished = exports.subtracting(failed)
         disposition.retract(failed)
-        disposition.record(exports.subtracting(failed))
+        disposition.record(finished)
         if closed {
             if exports.contains(.save) { losses.save = failure?.save }
             if exports.contains(.copy) { losses.copy = failure?.copy }
-            if exportsInFlight == 0, !losses.exports.isEmpty, !isUnwanted { onLoss(self, losses) }
-        } else if failed.isEmpty {
+            if exportsInFlight == 0, !losses.exports.isEmpty, !wasDraggedOut { onLoss(self, losses) }
+            return
+        }
+        unresolved = unresolved.union(failed).subtracting(finished)
+        if unresolved.isEmpty {
+            resumeHiding(from: .failure)
+        } else {
+            pauseHiding(for: .failure)
+        }
+        if failed.isEmpty {
             closeIfDone()
         } else {
             for action in PreviewAction.allCases where !failed.isDisjoint(with: action.exports) {
@@ -293,7 +298,7 @@ final class PreviewPanel: NSObject {
         }
         if !new.closesAfterExport { cancelClosing() }
         guard autoHides, new.hideDelay != old.hideDelay else { return }
-        if new.hideDelay == .immediately {
+        if new.hideDelay == .immediately, unresolved.isEmpty {
             timeRanOut()
         } else {
             clock.start(after: new.hideDelay.interval, at: Self.now)
@@ -350,7 +355,8 @@ final class PreviewPanel: NSObject {
     private func dragEnded(dropped: Bool) {
         isDragging = false
         if dropped {
-            DispatchQueue.main.async { self.discard() }
+            wasDraggedOut = true
+            DispatchQueue.main.async { self.close() }
         } else {
             resumeHiding(from: .drag)
             pointerMoved()

@@ -20,6 +20,9 @@ final class RegionSession: OverlayViewDelegate {
         panels = displays.map { OverlayPanel(display: $0, delegate: self) }
     }
 
+    // False once a window is picked, although its image is still on the way.
+    var isSelecting: Bool { !finished }
+
     func show() {
         for panel in panels {
             panel.onResignKey = { [weak self] in self?.checkStillKey() }

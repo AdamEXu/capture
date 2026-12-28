@@ -10,6 +10,7 @@ final class AlertQueue {
     private let presenter: AlertPresenter
     private var waiting: [(alert: CaptureAlert, answer: @MainActor (AlertChoice) -> Void)] = []
     private(set) var isPresenting = false
+    var onChange: @MainActor () -> Void = {}
     var isHeld = false {
         didSet { presentNext() }
     }
@@ -23,6 +24,7 @@ final class AlertQueue {
     func ask(_ alert: CaptureAlert, then answer: @escaping @MainActor (AlertChoice) -> Void) {
         waiting.append((alert, answer))
         presentNext()
+        onChange()
     }
 
     func bringToFront() {
@@ -38,6 +40,7 @@ final class AlertQueue {
             next.answer(choice)
             self.presentNext()
             if self.isIdle { self.presenter.finish() }
+            self.onChange()
         }
     }
 }

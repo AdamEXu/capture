@@ -179,12 +179,73 @@ final class AlertTests {
         #expect(presenter.shown.isEmpty && coordinator.result === panel)
     }
 
-    @Test func aDiscardedPreviewReportsNothing() throws {
-        let panel = try openPreview()
+    @Test func aSaveStillRunningOnDiscardIsReported() throws {
+        let panel = try openPreview(at: 6)
         panel.perform(.save)
         panel.perform(.discard)
+        #expect(coordinator.previews.isEmpty)
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown == [Self.saveFailed])
+        presenter.answer(.keep)
+        #expect(coordinator.previews.map { date(of: $0) } == [6])
+    }
+
+    @Test func discardAfterAFinishedOrFailedExportSaysNothing() throws {
+        for failure in [nil, Self.diskFull] {
+            let panel = try openPreview()
+            panel.perform(.save)
+            exports.finish(failure)
+            panel.perform(.discard)
+        }
+        #expect(presenter.shown.isEmpty && coordinator.previews.isEmpty)
+    }
+
+    @Test func aDraggedOutPreviewReportsNothing() async throws {
+        let panel = try openPreview()
+        panel.perform(.save)
+        panel.view.thumbnail.onDragBegan?()
+        panel.view.thumbnail.onDragEnded?(true)
+        for _ in 0..<100 where !coordinator.previews.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(coordinator.previews.isEmpty)
         exports.finish(Self.diskFull)
         #expect(presenter.shown.isEmpty)
+    }
+
+    @Test func aFailedClipboardCaptureIsReported() {
+        coordinator.deliver(makeCapture(at: 8), toClipboard: true)
+        #expect(!quit())
+        exports.finish(ExportFailure(copy: "Refused"))
+        #expect(presenter.shown == [Self.copyFailed] && replies == [false])
+        presenter.answer(.keep)
+        #expect(coordinator.previews.map { date(of: $0) } == [8])
+    }
+
+    @Test func previewsDoNotTimeOutBehindAnAlert() throws {
+        store.update { $0.timeoutAction = .save }
+        try openPreview(at: 1).timeRanOut()
+        try openPreview(at: 2).timeRanOut()
+        let open = try openPreview(at: 3)
+        store.update { $0.hideDelay = .seconds(5) }
+        #expect(open.clock.fireTime != nil)
+        exports.finish(Self.diskFull)
+        #expect(open.clock.fireTime == nil)
+        exports.finish(Self.diskFull)
+        presenter.answer(.discard)
+        #expect(presenter.shown.count == 2 && open.clock.fireTime == nil)
+        presenter.answer(.discard)
+        #expect(open.clock.fireTime != nil)
+    }
+
+    @Test func aCancelledQuitRestartsTheTimers() throws {
+        try openPreview(at: 1).timeRanOut()
+        let open = try openPreview(at: 2)
+        store.update { $0.hideDelay = .seconds(5) }
+        #expect(!quit())
+        #expect(open.clock.fireTime == nil)
+        exports.finish(Self.diskFull)
+        #expect(replies == [false] && open.clock.fireTime == nil)
+        presenter.answer(.discard)
+        #expect(open.clock.fireTime != nil)
     }
 
     @Test func severalFailuresQueue() throws {
@@ -308,6 +369,30 @@ final class AlertTests {
         presenter.answer(.keep)
         exports.finish()
         #expect(exports.dates == [1, 2] && replies == [true])
+    }
+
+    @Test func quittingWaitsForAScreenshotBeingTaken() throws {
+        coordinator.captureBegan()
+        #expect(!quit())
+        #expect(replies.isEmpty)
+        coordinator.captureEnded(with: makeCapture(at: 9), toClipboard: false)
+        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        presenter.answer(.keep)
+        exports.finish()
+        #expect(exports.dates == [9] && replies == [true])
+    }
+
+    @Test func quittingWaitsForAPickedWindowButNotForASelection() {
+        let session = RegionSession(displays: [], date: Date()) { _ in }
+        coordinator.captureBegan()
+        #expect(!quit())
+        coordinator.beginSelecting(in: session)
+        #expect(replies == [true])
+        #expect(quit())
+        session.cancel()
+        #expect(!quit())
+        coordinator.captureEnded(with: nil, toClipboard: false)
+        #expect(replies == [true, true])
     }
 
     @Test func keepingAFailedSaveWhileQuittingCancelsTheQuit() throws {

@@ -71,16 +71,34 @@ final class PreviewPanelTests {
         #expect(log.written == [.save, .save])
     }
 
-    @Test func aFailedSaveIsTriedAgainOnTimeoutAndReplacement() throws {
-        let timedOut = try makePanel()
-        timedOut.perform(.save)
+    @Test func aFailedSaveStopsTheTimerUntilARetryWorks() throws {
+        store.update {
+            $0.timeoutAction = .discard
+            $0.closesAfterExport = false
+        }
+        let panel = try makePanel()
+        store.update { $0.hideDelay = .seconds(5) }
+        #expect(panel.clock.fireTime != nil)
+        panel.perform(.save)
         log.finish?(.init(save: "Disk full"))
-        timedOut.timeRanOut()
+        #expect(panel.clock.fireTime == nil)
+        panel.perform(.copy)
+        log.finish?(nil)
+        #expect(panel.clock.fireTime == nil)
+        store.update { $0.hideDelay = .immediately }
+        store.update { $0.hideDelay = .seconds(10) }
+        #expect(log.closes == 0 && panel.clock.fireTime == nil)
+        panel.perform(.save)
+        log.finish?(nil)
+        #expect(panel.clock.fireTime != nil)
+    }
+
+    @Test func aFailedSaveIsTriedAgainOnReplacement() throws {
         let replaced = try makePanel()
         replaced.perform(.save)
         log.finish?(.init(save: "Disk full"))
         replaced.resolveForReplacement()
-        #expect(log.exports == [.save, .save, .save, .save])
+        #expect(log.exports == [.save, .save])
     }
 
     @Test(arguments: [PreviewAction.save, .copy])
