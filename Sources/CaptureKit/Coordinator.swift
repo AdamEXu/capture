@@ -23,12 +23,22 @@ public func captureShowSettings() {
 final class Coordinator {
     static let shared = Coordinator()
 
+    private let store: SettingsStore
+    private let export: @MainActor (ExportSet, Capture) -> Void
+    private let present: @MainActor (PreviewPanel) -> Void
     private var busy = false
     private var session: RegionSession?
-    private var result: PreviewPanel?
+    private(set) var result: PreviewPanel?
     private var generation = 0
 
-    private init() {
+    init(
+        store: SettingsStore = .shared,
+        export: @escaping @MainActor (ExportSet, Capture) -> Void = { ImageExport.perform($0, for: $1) },
+        present: @escaping @MainActor (PreviewPanel) -> Void = { $0.show() }
+    ) {
+        self.store = store
+        self.export = export
+        self.present = present
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.screensDidChange() }
         }
@@ -44,7 +54,7 @@ final class Coordinator {
         let generation = generation
         Task { @MainActor in
             let frozen = await ScreenGrabber.freeze(screens)
-            guard generation == self.generation else {
+            guard !region || generation == self.generation else {
                 busy = false
                 return
             }
@@ -70,22 +80,22 @@ final class Coordinator {
         }
     }
 
-    private func deliver(_ capture: Capture, toClipboard: Bool) {
+    func deliver(_ capture: Capture, toClipboard: Bool) {
         if toClipboard {
-            ImageExport.copy(capture)
+            export(.copy, capture)
             return
         }
         result?.resolveForReplacement()
-        let settings = SettingsStore.shared.settings
+        let settings = store.settings
         if settings.hideDelay == .immediately {
-            ImageExport.perform(settings.timeoutAction.exports, for: capture)
+            export(settings.timeoutAction.exports, capture)
             return
         }
-        let panel = PreviewPanel(capture: capture, store: .shared) { [weak self] panel in
+        let panel = PreviewPanel(capture: capture, store: store, export: export) { [weak self] panel in
             if self?.result === panel { self?.result = nil }
         }
         result = panel
-        panel.show()
+        present(panel)
     }
 
     // The frozen images and overlay frames belong to the old arrangement, so a capture in progress is dropped.
