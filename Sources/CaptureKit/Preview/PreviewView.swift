@@ -92,7 +92,7 @@ final class PreviewView: NSView {
         wantsLayer = true
         layer?.cornerRadius = metrics.outerRadius
         layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
+        layer?.masksToBounds = mode == .panel
         glass.cornerRadius = metrics.outerRadius
         addSubview(glass)
         addSubview(thumbnail)
@@ -207,8 +207,11 @@ final class PreviewView: NSView {
         }
         let linear = max(elapsed, 0)
         let amount = linear * linear * (3 - 2 * linear)
+        let moves = transition.from != transition.to
         for item in placed {
-            item.view.alphaValue = item.startAlpha + (item.endAlpha - item.startAlpha) * amount
+            // While the panel moves, buttons show only in the half where the image is clear of them.
+            let fade = !moves ? amount : item.endAlpha == 0 ? min(amount * 2, 1) : max(amount * 2 - 1, 0)
+            item.view.alphaValue = item.startAlpha + (item.endAlpha - item.startAlpha) * fade
         }
         setPose(transition.from.moved(toward: transition.to, by: amount))
     }
