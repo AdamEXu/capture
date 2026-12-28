@@ -82,6 +82,36 @@ enum SetupUI {
         return stack
     }
 
+    static func separator() -> NSBox {
+        let box = NSBox()
+        box.boxType = .separator
+        box.isHidden = true
+        return box
+    }
+
+    static func scrollView(_ content: NSView, insets: NSEdgeInsets) -> NSScrollView {
+        let document = FlippedView()
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.verticalScrollElasticity = .none
+        scroll.documentView = document
+        document.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(content)
+        NSLayoutConstraint.activate([
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            content.topAnchor.constraint(equalTo: document.topAnchor, constant: insets.top),
+            content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: insets.left),
+            document.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: insets.bottom),
+        ])
+        return scroll
+    }
+
     static func card(badge: StatusBadge, content: NSView, accessory: NSView? = nil) -> NSView {
         let container = CardView()
         let row = stack([badge, content], axis: .horizontal, spacing: 12, alignment: .top)
@@ -126,4 +156,8 @@ final class CardView: NSView {
         layer.borderColor = NSColor.separatorColor.cgColor
         layer.backgroundColor = NSColor.quinarySystemFill.cgColor
     }
+}
+
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

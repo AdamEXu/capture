@@ -16,6 +16,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private static let margin: CGFloat = 24
     private static let textWidth: CGFloat = contentWidth - margin * 2 - 32 - 20 - 12
 
+    private static let sectionGap: CGFloat = 22
+    private static let cardInset: CGFloat = 10
+
     private let window: NSWindow
     private let onClose: () -> Void
     private let onRelaunch: () -> Void
@@ -36,6 +39,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private let loginDetail = SetupUI.paragraph("", width: textWidth - 66)
     private let loginSwitch = NSSwitch()
 
+    private let scrollEdges = [SetupUI.separator(), SetupUI.separator()]
+
     init(onClose: @escaping () -> Void, onRelaunch: @escaping () -> Void) {
         self.onClose = onClose
         self.onRelaunch = onRelaunch
@@ -55,6 +60,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         window.contentView = makeContent()
         refresh()
         window.center()
+        fitWindow(clamping: true)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensDidChange), name: NSApplication.didChangeScreenParametersNotification, object: nil
+        )
     }
 
     func show() {
@@ -66,17 +75,43 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeContent() -> NSView {
-        let root = SetupUI.stack(
-            [makeHeader(), makeScreenRecordingCard(), makeShortcutsCard(), makeLoginCard(), makeFooter()],
+        let cards = SetupUI.stack(
+            [makeScreenRecordingCard(), makeShortcutsCard(), makeLoginCard()],
             axis: .vertical, spacing: 14, alignment: .leading
         )
-        root.setCustomSpacing(22, after: root.arrangedSubviews[0])
-        root.setCustomSpacing(22, after: root.arrangedSubviews[3])
-        root.edgeInsets = NSEdgeInsets(top: 36, left: Self.margin, bottom: Self.margin, right: Self.margin)
-        for view in root.arrangedSubviews.dropFirst() {
-            view.widthAnchor.constraint(equalToConstant: Self.contentWidth - Self.margin * 2).isActive = true
+        for card in cards.arrangedSubviews {
+            card.widthAnchor.constraint(equalToConstant: Self.contentWidth - Self.margin * 2).isActive = true
         }
-        root.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
+        let header = makeHeader()
+        let footer = makeFooter()
+        let scroll = SetupUI.scrollView(cards, insets: NSEdgeInsets(top: Self.cardInset, left: Self.margin, bottom: Self.cardInset, right: 0))
+        let root = NSView()
+        for view in [header, scroll, footer] + scrollEdges {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+        }
+        // Below windowSizeStayPut, so it sets the fitting size without ever resizing the window.
+        let natural = scroll.heightAnchor.constraint(equalTo: scroll.documentView!.heightAnchor)
+        natural.priority = .windowSizeStayPut - 10
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(equalToConstant: Self.contentWidth),
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 36),
+            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.margin),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Self.sectionGap - Self.cardInset),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            natural,
+            footer.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: Self.sectionGap - Self.cardInset),
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.margin),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Self.margin),
+            root.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: Self.margin),
+            scrollEdges[0].topAnchor.constraint(equalTo: scroll.topAnchor),
+            scrollEdges[1].bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+        ])
+        for edge in scrollEdges {
+            edge.leadingAnchor.constraint(equalTo: root.leadingAnchor).isActive = true
+            edge.trailingAnchor.constraint(equalTo: root.trailingAnchor).isActive = true
+        }
         return root
     }
 
@@ -167,13 +202,25 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         refreshLogin()
     }
 
-    private func fitWindow() {
-        guard let content = window.contentView else { return }
-        let size = content.fittingSize
-        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
-        guard frame != window.frame else { return }
+    private func fitWindow(clamping: Bool = false) {
+        guard let content = window.contentView, let screen = window.screen ?? .main else { return }
+        let natural = window.frameRect(forContentRect: NSRect(origin: .zero, size: content.fittingSize)).size
+        let frame = SetupWindowFrame.fitting(natural: natural, current: window.frame, visible: screen.visibleFrame)
+        for edge in scrollEdges { edge.isHidden = frame.height >= natural.height }
+        guard frame != window.frame, clamping || frame.size != window.frame.size else { return }
         window.setFrame(frame, display: true, animate: window.isVisible)
+    }
+
+    private func fitAfterDrag() {
+        guard NSEvent.pressedMouseButtons == 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.fitAfterDrag() }
+            return
+        }
+        fitWindow()
+    }
+
+    @objc private func screensDidChange() {
+        fitWindow(clamping: true)
     }
 
     private func refreshScreenRecording() {
@@ -261,6 +308,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         refresh()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        fitAfterDrag()
     }
 
     func windowWillClose(_ notification: Notification) {
