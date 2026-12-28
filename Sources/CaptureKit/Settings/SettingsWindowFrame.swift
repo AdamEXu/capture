@@ -1,10 +1,12 @@
 import Foundation
 
 enum SettingsWindowFrame {
-    static func centered(_ size: NSSize, in visible: NSRect) -> NSRect {
+    // Sits low enough to grow to `fullHeight` without moving the bottom edge, when the screen has the room.
+    static func centered(_ size: NSSize, growingTo fullHeight: CGFloat, in visible: NSRect) -> NSRect {
         let x = (visible.midX - size.width / 2).rounded()
         let y = (visible.midY - size.height / 2).rounded()
-        return NSRect(origin: NSPoint(x: x, y: min(y, visible.maxY - size.height)), size: size)
+        let highest = min(max(visible.maxY - fullHeight, visible.minY), visible.maxY - size.height)
+        return NSRect(origin: NSPoint(x: x, y: min(y, highest)), size: size)
     }
 
     // The bottom edge stays put so the control that caused the change does not move under the pointer.

@@ -41,7 +41,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.contentView = content
         window.delegate = self
         if let screen = NSScreen.underCursor {
-            window.setFrame(SettingsWindowFrame.centered(window.frame.size, in: screen.visibleFrame), display: false)
+            let frame = SettingsWindowFrame.centered(window.frame.size, growingTo: height(of: window, compact: false), in: screen.visibleFrame)
+            window.setFrame(frame, display: false)
         }
         observation = store.observe { [weak self] in self?.settingsDidChange($0) }
         self.content = content
@@ -114,10 +115,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func frame(of window: NSWindow, compact: Bool) -> NSRect {
-        let content = NSRect(x: 0, y: 0, width: SettingsView.width, height: SettingsView.height(compact: compact))
-        let height = window.frameRect(forContentRect: content).height
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
-        return SettingsWindowFrame.resized(window.frame, toHeight: height, in: visible)
+        return SettingsWindowFrame.resized(window.frame, toHeight: height(of: window, compact: compact), in: visible)
+    }
+
+    private func height(of window: NSWindow, compact: Bool) -> CGFloat {
+        window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: SettingsView.width, height: SettingsView.height(compact: compact))).height
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -27,11 +27,24 @@ struct SettingsWindowFrameTests {
     }
 
     @Test func centersInTheVisibleFrame() {
-        #expect(SettingsWindowFrame.centered(NSSize(width: 620, height: 434), in: visible) == NSRect(x: 446, y: 297, width: 620, height: 434))
+        #expect(SettingsWindowFrame.centered(NSSize(width: 620, height: 434), growingTo: 434, in: visible) == NSRect(x: 446, y: 297, width: 620, height: 434))
+    }
+
+    @Test(arguments: [500, 700, 750, 790, 868] as [CGFloat])
+    func aCompactWindowOpensWithRoomToGrow(screenHeight: CGFloat) {
+        let screen = NSRect(x: 0, y: 80, width: 1512, height: screenHeight)
+        let compact = SettingsWindowFrame.centered(NSSize(width: 620, height: 162), growingTo: 479, in: screen)
+        #expect(screen.contains(compact))
+        #expect(SettingsWindowFrame.resized(compact, toHeight: 479, in: screen).minY == compact.minY)
+    }
+
+    @Test func aCompactWindowStaysOnAScreenTooShortToGrowOn() {
+        let short = NSRect(x: 0, y: 40, width: 1024, height: 400)
+        #expect(SettingsWindowFrame.centered(NSSize(width: 620, height: 162), growingTo: 479, in: short).minY == short.minY)
     }
 
     @Test func centeringPastTheVisibleHeightAlignsTheTop() {
         let short = NSRect(x: 0, y: 40, width: 1024, height: 400)
-        #expect(SettingsWindowFrame.centered(NSSize(width: 620, height: 434), in: short).maxY == short.maxY)
+        #expect(SettingsWindowFrame.centered(NSSize(width: 620, height: 434), growingTo: 434, in: short).maxY == short.maxY)
     }
 }
