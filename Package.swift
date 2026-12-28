@@ -19,5 +19,7 @@ let package = Package(
             path: "Sources/CaptureKit",
             swiftSettings: [.unsafeFlags(["-Osize"])]
         ),
+        .testTarget(name: "CaptureKitTests", dependencies: ["CaptureKit"], path: "Tests/CaptureKitTests"),
+        .testTarget(name: "captureTests", dependencies: ["capture"], path: "Tests/captureTests"),
     ]
 )

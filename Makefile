@@ -19,7 +19,7 @@ INSTALLED := /Applications/$(NAME).app
 # A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc signatures change every build.
 SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $$2; exit}'),-)
 
-.PHONY: all app run stop install zip clean
+.PHONY: all app test run stop install zip clean
 
 all: app
 
@@ -50,6 +50,9 @@ app: $(CARSTRIP)
 	codesign --force --timestamp=none --sign "$(SIGN_IDENTITY)" $(APP)/Contents/Frameworks/libCaptureKit.dylib
 	codesign --force --timestamp=none --sign "$(SIGN_IDENTITY)" $(APP)
 	$(LSREGISTER) -f $(APP)
+
+test:
+	swift test --arch arm64
 
 zip: app
 	rm -f $(ZIP)
