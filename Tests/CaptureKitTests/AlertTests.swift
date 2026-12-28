@@ -1,0 +1,350 @@
+import AppKit
+import Testing
+@testable import CaptureKit
+
+@MainActor
+final class AlertTests {
+    @MainActor
+    private final class Presenter: AlertPresenter {
+        var shown: [CaptureAlert] = []
+        var answers: [@MainActor (AlertChoice) -> Void] = []
+        var fronted = 0
+        var finishes = 0
+
+        func present(_ alert: CaptureAlert, then answer: @escaping @MainActor (AlertChoice) -> Void) {
+            shown.append(alert)
+            answers.append(answer)
+        }
+
+        func bringToFront() { fronted += 1 }
+        func finish() { finishes += 1 }
+        func answer(_ choice: AlertChoice) { answers.removeFirst()(choice) }
+    }
+
+    @MainActor
+    private final class Exports {
+        var sets: [ExportSet] = []
+        var dates: [TimeInterval] = []
+        var pending: [@MainActor (ExportFailure?) -> Void] = []
+
+        func finish(_ failure: ExportFailure? = nil) { pending.removeFirst()(failure) }
+    }
+
+    private static let saveFailed = CaptureAlert(title: "Couldn't save the screenshot", message: "Disk full")
+    private static let copyFailed = CaptureAlert(title: "Couldn't copy the screenshot", message: "Refused")
+    private static let diskFull = ExportFailure(save: "Disk full")
+
+    private let suite = NSTemporaryDirectory() + "capture.tests.\(UUID().uuidString)"
+    private let store: SettingsStore
+    private let presenter = Presenter()
+    private let exports = Exports()
+    private let coordinator: Coordinator
+    private let screen: NSScreen
+    private var replies: [Bool] = []
+
+    init() throws {
+        _ = NSApplication.shared
+        store = SettingsStore(defaults: try #require(UserDefaults(suiteName: suite)))
+        screen = try #require(NSScreen.screens.first)
+        coordinator = Coordinator(
+            store: store,
+            export: { [exports] set, capture, onFinish in
+                guard !set.isEmpty else { return onFinish(nil) }
+                exports.sets.append(set)
+                exports.dates.append(capture.date.timeIntervalSince1970)
+                exports.pending.append(onFinish)
+            },
+            alerts: presenter,
+            present: { _ in }
+        )
+    }
+
+    deinit {
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(atPath: suite + ".plist")
+    }
+
+    private func makeCapture(at time: TimeInterval = 0) -> Capture {
+        Capture(image: SamplePreviewImage.make(dark: false), scale: 2, screen: screen, date: Date(timeIntervalSince1970: time))
+    }
+
+    @discardableResult
+    private func openPreview(at time: TimeInterval = 0) throws -> PreviewPanel {
+        coordinator.deliver(makeCapture(at: time), toClipboard: false)
+        return try #require(coordinator.result)
+    }
+
+    private func quit() -> Bool {
+        coordinator.prepareToQuit { self.replies.append($0) }
+    }
+
+    private func date(of panel: PreviewPanel?) -> TimeInterval? {
+        panel?.capture.date.timeIntervalSince1970
+    }
+
+    @Test func aTimeoutSaveThatFailsAsksAndKeepBringsTheScreenshotBack() throws {
+        try openPreview(at: 7).timeRanOut()
+        #expect(coordinator.previews.isEmpty && presenter.shown.isEmpty)
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown == [Self.saveFailed])
+        presenter.answer(.keep)
+        let kept = try #require(coordinator.previews.first)
+        #expect(date(of: kept) == 7)
+        #expect(!kept.disposition.isHandled)
+
+        store.update { $0.hideDelay = .seconds(5) }
+        store.update { $0.hideDelay = .immediately }
+        #expect(coordinator.previews.first === kept && exports.sets == [.save])
+
+        kept.perform(.save)
+        exports.finish()
+        kept.confirmationEnded()
+        #expect(coordinator.previews.isEmpty)
+        #expect(presenter.shown.count == 1 && presenter.finishes == 1)
+    }
+
+    @Test func discardDropsTheScreenshotWhichStaysInMemoryUntilThen() throws {
+        weak var image: CGImage?
+        try autoreleasepool {
+            let capture = makeCapture()
+            image = capture.image
+            coordinator.deliver(capture, toClipboard: false)
+            try #require(coordinator.result).timeRanOut()
+            exports.finish(Self.diskFull)
+        }
+        #expect(image != nil && coordinator.previews.isEmpty)
+        presenter.answer(.discard)
+        #expect(coordinator.previews.isEmpty && exports.sets == [.save])
+    }
+
+    @Test func aSuccessfulTimeoutSaysNothing() throws {
+        try openPreview().timeRanOut()
+        exports.finish()
+        #expect(presenter.shown.isEmpty && presenter.finishes == 0)
+    }
+
+    @Test func aReplacedPreviewThatFailsToSaveComesBackBesideTheNewOne() throws {
+        try openPreview(at: 1)
+        let new = try openPreview(at: 2)
+        exports.finish(Self.diskFull)
+        presenter.answer(.keep)
+        #expect(coordinator.result === new)
+        #expect(coordinator.previews.map { date(of: $0) } == [2, 1])
+        #expect(!coordinator.previews[0].footprint.intersects(coordinator.previews[1].footprint))
+
+        try openPreview(at: 3)
+        #expect(coordinator.previews.map { date(of: $0) } == [1, 3])
+        #expect(exports.dates == [1, 2])
+    }
+
+    @Test func immediatelyReportsAFailure() {
+        store.update { $0.hideDelay = .immediately }
+        coordinator.deliver(makeCapture(at: 4), toClipboard: false)
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown == [Self.saveFailed])
+        presenter.answer(.keep)
+        #expect(coordinator.previews.map { date(of: $0) } == [4])
+    }
+
+    @Test func onlyTheFailedPartOfSaveAndCopyIsReported() throws {
+        store.update { $0.timeoutAction = .saveAndCopy }
+        try openPreview().timeRanOut()
+        exports.finish(ExportFailure(copy: "Refused"))
+        try openPreview().timeRanOut()
+        exports.finish(ExportFailure(save: "Disk full", copy: "Refused"))
+        presenter.answer(.keep)
+        #expect(presenter.shown == [Self.copyFailed, Self.saveFailed])
+        #expect(coordinator.previews.first?.disposition.saved == true)
+        presenter.answer(.keep)
+        #expect(coordinator.previews.last?.disposition.isHandled == false)
+    }
+
+    @Test func aSaveStillRunningWhenThePreviewGoesIsReported() throws {
+        store.update { $0.closesAfterExport = false }
+        let panel = try openPreview()
+        panel.perform(.save)
+        panel.perform(.copy)
+        panel.timeRanOut()
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown.isEmpty)
+        exports.finish()
+        #expect(presenter.shown == [Self.saveFailed])
+    }
+
+    @Test func aFailureInAnOpenPreviewNeedsNoAlert() throws {
+        let panel = try openPreview()
+        panel.perform(.save)
+        exports.finish(Self.diskFull)
+        panel.confirmationEnded()
+        #expect(presenter.shown.isEmpty && coordinator.result === panel)
+    }
+
+    @Test func aDiscardedPreviewReportsNothing() throws {
+        let panel = try openPreview()
+        panel.perform(.save)
+        panel.perform(.discard)
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown.isEmpty)
+    }
+
+    @Test func severalFailuresQueue() throws {
+        for time in 1...3 { try openPreview(at: TimeInterval(time)).timeRanOut() }
+        for _ in 1...3 { exports.finish(Self.diskFull) }
+        #expect(presenter.shown.count == 1)
+        presenter.answer(.keep)
+        #expect(presenter.shown.count == 2 && presenter.finishes == 0)
+        presenter.answer(.discard)
+        presenter.answer(.keep)
+        #expect(presenter.shown.count == 3 && presenter.finishes == 1)
+        #expect(coordinator.previews.map { date(of: $0) } == [1, 3])
+    }
+
+    @Test func alertsWaitForARegionCaptureToEnd() throws {
+        try openPreview(at: 1).timeRanOut()
+        coordinator.captureBegan()
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown.isEmpty)
+        coordinator.captureEnded(with: nil, toClipboard: false)
+        #expect(presenter.shown == [Self.saveFailed])
+    }
+
+    @Test func aCaptureStartedDuringAnAlertBringsTheAlertForward() throws {
+        try openPreview().timeRanOut()
+        exports.finish(Self.diskFull)
+        coordinator.start(region: true, toClipboard: false, triggeredAt: 0)
+        #expect(presenter.fronted == 1)
+    }
+
+    @Test func quittingWithNothingUnsavedNeverAsks() throws {
+        #expect(quit())
+        store.update { $0.closesAfterExport = false }
+        for action in [PreviewAction.save, .copy] {
+            let panel = try openPreview()
+            panel.perform(action)
+            exports.finish()
+            #expect(quit())
+            panel.close()
+        }
+        #expect(presenter.shown.isEmpty && replies.isEmpty)
+    }
+
+    @Test func quittingWithAnUnsavedPreviewSavesItOnKeep() throws {
+        try openPreview(at: 5)
+        #expect(!quit())
+        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        presenter.answer(.keep)
+        #expect(exports.sets == [.save] && exports.dates == [5] && replies.isEmpty)
+        exports.finish()
+        #expect(replies == [true])
+    }
+
+    @Test func quittingWithAnUnsavedPreviewDropsItOnDiscard() throws {
+        try openPreview()
+        #expect(!quit())
+        presenter.answer(.discard)
+        #expect(replies == [true] && exports.sets.isEmpty && coordinator.previews.isEmpty)
+    }
+
+    @Test func aFailedSaveOnQuitCancelsItAndAsks() throws {
+        try openPreview(at: 5)
+        #expect(!quit())
+        presenter.answer(.keep)
+        exports.finish(Self.diskFull)
+        #expect(replies == [false])
+        #expect(presenter.shown == [.unsaved, Self.saveFailed])
+        presenter.answer(.keep)
+        #expect(coordinator.previews.map { date(of: $0) } == [5])
+
+        #expect(!quit())
+        presenter.answer(.discard)
+        #expect(replies == [false, true])
+    }
+
+    @Test func quittingWaitsForASaveInFlight() throws {
+        let panel = try openPreview()
+        panel.perform(.save)
+        #expect(!quit())
+        #expect(presenter.shown.isEmpty && replies.isEmpty)
+        exports.finish()
+        #expect(replies == [true] && presenter.shown.isEmpty)
+    }
+
+    @Test func quittingWaitsForAClipboardCaptureInFlight() {
+        coordinator.deliver(makeCapture(), toClipboard: true)
+        #expect(!quit())
+        exports.finish()
+        #expect(replies == [true])
+    }
+
+    @Test func aFailedSaveInAnOpenPreviewIsAskedAboutOnQuit() throws {
+        try openPreview().perform(.save)
+        #expect(!quit())
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+    }
+
+    @Test func quittingAsksAboutEveryUnsavedPreview() throws {
+        try openPreview(at: 1).timeRanOut()
+        exports.finish(Self.diskFull)
+        presenter.answer(.keep)
+        try openPreview(at: 2)
+        #expect(!quit())
+        presenter.answer(.keep)
+        exports.finish()
+        #expect(presenter.shown == [Self.saveFailed, .unsaved, .unsaved] && replies.isEmpty)
+        presenter.answer(.discard)
+        #expect(replies == [true] && exports.dates == [1, 1])
+    }
+
+    @Test func quittingDuringARegionCaptureAsksOnceItEnds() throws {
+        try openPreview(at: 1)
+        coordinator.captureBegan()
+        #expect(!quit())
+        #expect(presenter.shown.isEmpty && replies.isEmpty)
+        coordinator.captureEnded(with: makeCapture(at: 2), toClipboard: false)
+        #expect(exports.dates == [1] && presenter.shown.isEmpty)
+        exports.finish()
+        #expect(presenter.shown == [.unsaved])
+        presenter.answer(.keep)
+        exports.finish()
+        #expect(exports.dates == [1, 2] && replies == [true])
+    }
+
+    @Test func keepingAFailedSaveWhileQuittingCancelsTheQuit() throws {
+        try openPreview().timeRanOut()
+        exports.finish(Self.diskFull)
+        #expect(!quit())
+        #expect(replies.isEmpty)
+        presenter.answer(.keep)
+        #expect(replies == [false] && coordinator.previews.count == 1)
+    }
+
+    @Test func discardingAFailedSaveWhileQuittingQuits() throws {
+        try openPreview().timeRanOut()
+        exports.finish(Self.diskFull)
+        #expect(!quit())
+        presenter.answer(.discard)
+        #expect(replies == [true])
+    }
+
+    @Test func alertsOfferKeepOnReturnAndADestructiveDiscard() {
+        let alert = CaptureAlert.exportFailed(Self.diskFull).makeAlert()
+        #expect(alert.messageText == "Couldn't save the screenshot" && alert.informativeText == "Disk full")
+        #expect(alert.buttons.map(\.title) == ["Keep", "Discard"])
+        #expect(alert.buttons.map(\.keyEquivalent) == ["\r", ""])
+        #expect(alert.buttons.map(\.hasDestructiveAction) == [false, true])
+        #expect(CaptureAlert.unsaved.title == "Keep this screenshot?" && CaptureAlert.unsaved.message.contains("hasn't been saved"))
+        #expect(CaptureAlert.choice(for: .alertFirstButtonReturn) == .keep)
+        #expect(CaptureAlert.choice(for: .alertSecondButtonReturn) == .discard)
+        #expect(CaptureAlert.choice(for: .abort) == .keep)
+    }
+
+    @Test func aFailedWriteGivesTheSystemsReason() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture.tests.\(UUID().uuidString)")
+        let reason = try #require(ImageExport.save(Data([1]), name: "Capture", in: directory))
+        #expect(!reason.isEmpty)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(ImageExport.save(Data([1]), name: "Capture", in: directory) == nil)
+    }
+}

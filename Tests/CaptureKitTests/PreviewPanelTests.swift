@@ -8,7 +8,7 @@ final class PreviewPanelTests {
     private final class Log {
         var exports: [ExportSet] = []
         var closes = 0
-        var finish: (@MainActor (_ failed: ExportSet) -> Void)?
+        var finish: (@MainActor (ExportFailure?) -> Void)?
         var written: [ExportSet] { exports.filter { !$0.isEmpty } }
     }
 
@@ -64,7 +64,7 @@ final class PreviewPanelTests {
     @Test func aFailedSaveCanBeRetried() throws {
         let panel = try makePanel()
         panel.perform(.save)
-        log.finish?(.save)
+        log.finish?(.init(save: "Disk full"))
         panel.perform(.save)
         #expect(log.exports == [.save, .save])
         panel.timeRanOut()
@@ -74,11 +74,11 @@ final class PreviewPanelTests {
     @Test func aFailedSaveIsTriedAgainOnTimeoutAndReplacement() throws {
         let timedOut = try makePanel()
         timedOut.perform(.save)
-        log.finish?(.save)
+        log.finish?(.init(save: "Disk full"))
         timedOut.timeRanOut()
         let replaced = try makePanel()
         replaced.perform(.save)
-        log.finish?(.save)
+        log.finish?(.init(save: "Disk full"))
         replaced.resolveForReplacement()
         #expect(log.exports == [.save, .save, .save, .save])
     }
@@ -87,7 +87,7 @@ final class PreviewPanelTests {
     func aFinishedExportClosesThePreviewAfterTheCheckmark(action: PreviewAction) throws {
         let panel = try makePanel()
         panel.perform(action)
-        log.finish?([])
+        log.finish?(nil)
         #expect(log.closes == 0)
         panel.confirmationEnded()
         #expect(log.closes == 1)
@@ -97,7 +97,7 @@ final class PreviewPanelTests {
     @Test func theCheckmarkTimerClosesThePreview() async throws {
         let panel = try makePanel()
         panel.perform(.copy)
-        log.finish?([])
+        log.finish?(nil)
         for _ in 0..<100 where log.closes == 0 { try await Task.sleep(for: .milliseconds(50)) }
         #expect(log.closes == 1)
         _ = panel
@@ -108,18 +108,18 @@ final class PreviewPanelTests {
         panel.perform(.save)
         panel.confirmationEnded()
         #expect(log.closes == 0)
-        log.finish?([])
+        log.finish?(nil)
         #expect(log.closes == 1)
     }
 
     @Test func aFailedSaveKeepsThePreviewOpenUntilARetryWorks() throws {
         let panel = try makePanel()
         panel.perform(.save)
-        log.finish?(.save)
+        log.finish?(.init(save: "Disk full"))
         panel.confirmationEnded()
         #expect(log.closes == 0)
         panel.perform(.save)
-        log.finish?([])
+        log.finish?(nil)
         panel.confirmationEnded()
         #expect(log.closes == 1)
     }
@@ -129,10 +129,10 @@ final class PreviewPanelTests {
         panel.perform(.copy)
         let finishCopy = log.finish
         panel.perform(.save)
-        finishCopy?([])
+        finishCopy?(nil)
         panel.confirmationEnded()
         #expect(log.closes == 0)
-        log.finish?(.save)
+        log.finish?(.init(save: "Disk full"))
         #expect(log.closes == 0)
     }
 
@@ -140,7 +140,7 @@ final class PreviewPanelTests {
         store.update { $0.closesAfterExport = false }
         let panel = try makePanel()
         panel.perform(.save)
-        log.finish?([])
+        log.finish?(nil)
         panel.confirmationEnded()
         #expect(log.closes == 0)
 
@@ -148,7 +148,7 @@ final class PreviewPanelTests {
         panel.confirmationEnded()
         #expect(log.closes == 0)
         panel.perform(.copy)
-        log.finish?([])
+        log.finish?(nil)
         store.update { $0.closesAfterExport = false }
         panel.confirmationEnded()
         #expect(log.closes == 0)
@@ -163,7 +163,7 @@ final class PreviewPanelTests {
     @Test func aDragDelaysClosing() throws {
         let panel = try makePanel()
         panel.perform(.copy)
-        log.finish?([])
+        log.finish?(nil)
         panel.view.thumbnail.onDragBegan?()
         panel.confirmationEnded()
         #expect(log.closes == 0)
@@ -178,7 +178,7 @@ final class PreviewPanelTests {
         panel.pointer = { CGPoint(x: -5000, y: -5000) }
         panel.pointerMoved()
         #expect(!panel.view.targetButtons.isEmpty)
-        log.finish?(.save)
+        log.finish?(.init(save: "Disk full"))
         #expect(panel.view.targetButtons.isEmpty)
     }
 

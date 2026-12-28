@@ -91,16 +91,19 @@ final class SetupProcess {
             return
         }
         if status == Self.relaunchStatus {
-            ScreenRecording.relaunch()
+            CaptureApplication.whenIdle { ScreenRecording.relaunch() }
         } else {
             CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
         }
     }
 
     private func childRequestedQuit() {
-        guard process != nil, terminationWaiters.isEmpty else { return }
-        childFollowsQuit = true
-        NSApp.terminate(nil)
+        CaptureApplication.whenIdle { [weak self] in
+            guard let self, process != nil, terminationWaiters.isEmpty else { return }
+            childFollowsQuit = true
+            NSApp.terminate(nil)
+            childFollowsQuit = false
+        }
     }
 
     // Spawned children inherit our environment, which lacks LSEnvironment when we were not started by LaunchServices.

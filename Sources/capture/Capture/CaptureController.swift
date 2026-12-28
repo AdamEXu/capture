@@ -11,6 +11,7 @@ final class CaptureController: NSObject {
 
     private typealias CaptureEntry = @convention(c) (Int32, Bool, Double) -> Void
     private typealias SettingsEntry = @convention(c) () -> Void
+    private typealias QuitEntry = @convention(c) (@escaping @convention(block) (Bool) -> Void) -> Bool
 
     private let onNeedsPermission: () -> Void
     private var hotkeys: Hotkeys?
@@ -69,6 +70,11 @@ final class CaptureController: NSObject {
     func showSettings() {
         guard let symbol = symbol("capture_show_settings") else { return }
         unsafeBitCast(symbol, to: SettingsEntry.self)()
+    }
+
+    func prepareToQuit(then reply: @escaping (Bool) -> Void) -> Bool {
+        guard library != nil, let symbol = symbol("capture_prepare_to_quit") else { return true }
+        return unsafeBitCast(symbol, to: QuitEntry.self)(reply)
     }
 
     private func symbol(_ name: String) -> UnsafeMutableRawPointer? {

@@ -4,7 +4,6 @@ import AppKit
 final class PreviewPanel: NSObject {
     private enum Closing { case confirming, due }
 
-    private static let margin: CGFloat = 16
     private static let confirmationTime: TimeInterval = 0.8
 
     let capture: Capture
@@ -13,11 +12,13 @@ final class PreviewPanel: NSObject {
     private let displayID: CGDirectDisplayID?
     private let store: SettingsStore
     private let export: Exporter
+    private let autoHides: Bool
+    private let onLoss: (PreviewPanel, ExportFailure) -> Void
     private let onClose: (PreviewPanel) -> Void
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     private var settings: CaptureSettings
     private var observation: SettingsObservation?
-    private var disposition = CaptureDisposition()
+    private(set) var disposition: CaptureDisposition
     private var hover = HoverRule()
     private var clickGuard = ClickGuard()
     private var clock = AutoHideClock()
@@ -25,6 +26,8 @@ final class PreviewPanel: NSObject {
     private var closing: Closing?
     private var closeTimer: Timer?
     private var exportsInFlight = 0
+    private var losses = ExportFailure()
+    private var isUnwanted = false
     private var openMenu: NSMenu?
     private var isDragging = false
     private var closed = false
@@ -32,12 +35,17 @@ final class PreviewPanel: NSObject {
 
     init(
         capture: Capture, store: SettingsStore,
+        disposition: CaptureDisposition = CaptureDisposition(), autoHides: Bool = true,
         export: @escaping Exporter = ImageExport.perform,
+        onLoss: @escaping (PreviewPanel, ExportFailure) -> Void = { _, _ in },
         onClose: @escaping (PreviewPanel) -> Void
     ) {
         self.capture = capture
         self.store = store
+        self.disposition = disposition
+        self.autoHides = autoHides
         self.export = export
+        self.onLoss = onLoss
         self.onClose = onClose
         settings = store.settings
         displayID = capture.screen.displayID
@@ -67,10 +75,18 @@ final class PreviewPanel: NSObject {
         observation = store.observe { [weak self] in self?.settingsDidChange(to: $0) }
     }
 
+    // The space the preview covers while hovered, so its neighbours never overlap its buttons.
+    var footprint: CGRect { anchored(view.intrinsicContentSize) }
+
+    func place(avoiding others: [CGRect] = []) {
+        guard let visible = NSScreen.resolving(displayID: displayID)?.visibleFrame else { return }
+        let corner = PreviewStack.bottomRight(for: view.intrinsicContentSize, in: visible, avoiding: others)
+        panel.setFrameOrigin(NSPoint(x: corner.x - panel.frame.width, y: corner.y))
+    }
+
     func show() {
-        place()
         hover.park(at: pointer())
-        clock.start(after: settings.hideDelay.interval, at: Self.now)
+        if autoHides { clock.start(after: settings.hideDelay.interval, at: Self.now) }
         scheduleHide()
         panel.orderFrontRegardless()
     }
@@ -87,13 +103,29 @@ final class PreviewPanel: NSObject {
         onClose(self)
     }
 
-    func resolveForReplacement() {
-        export(disposition.exportsOnReplacement, capture) { _ in }
+    func discard() {
+        isUnwanted = true
         close()
     }
 
-    func screensDidChange() {
-        place()
+    func resolveForReplacement() {
+        close(exporting: disposition.exportsOnReplacement)
+    }
+
+    func saveBeforeQuit() {
+        close(exporting: .save)
+    }
+
+    func holdForQuit(_ held: Bool) {
+        if held {
+            pauseHiding(for: .quit)
+        } else {
+            resumeHiding(from: .quit)
+        }
+    }
+
+    func screensDidChange(avoiding others: [CGRect]) {
+        place(avoiding: others)
         hover.park(at: pointer())
         pointerMoved()
     }
@@ -106,7 +138,7 @@ final class PreviewPanel: NSObject {
         case .copy:
             exportNow(.copy)
         case .discard:
-            close()
+            discard()
             return
         }
         if settings.closesAfterExport { closeAfterConfirming(action) }
@@ -123,16 +155,32 @@ final class PreviewPanel: NSObject {
     private func exportNow(_ exports: ExportSet) {
         disposition.record(exports)
         exportsInFlight += 1
-        export(exports, capture) { [weak self] failed in
-            guard let self, !self.closed else { return }
-            self.exportsInFlight -= 1
-            guard !failed.isEmpty else { return self.closeIfDone() }
-            self.disposition.retract(failed)
+        export(exports, capture) { self.exportEnded(exports, failure: $0) }
+    }
+
+    private func exportEnded(_ exports: ExportSet, failure: ExportFailure?) {
+        exportsInFlight -= 1
+        let failed = failure?.exports ?? []
+        disposition.retract(failed)
+        disposition.record(exports.subtracting(failed))
+        if closed {
+            if exports.contains(.save) { losses.save = failure?.save }
+            if exports.contains(.copy) { losses.copy = failure?.copy }
+            if exportsInFlight == 0, !losses.exports.isEmpty, !isUnwanted { onLoss(self, losses) }
+        } else if failed.isEmpty {
+            closeIfDone()
+        } else {
             for action in PreviewAction.allCases where !failed.isDisjoint(with: action.exports) {
-                self.view.cancelConfirmation(for: action)
+                view.cancelConfirmation(for: action)
             }
-            self.cancelClosing()
+            cancelClosing()
         }
+    }
+
+    private func close(exporting exports: ExportSet) {
+        guard !closed else { return }
+        close()
+        if !exports.isEmpty { exportNow(exports) }
     }
 
     private func closeAfterConfirming(_ action: PreviewAction) {
@@ -159,9 +207,7 @@ final class PreviewPanel: NSObject {
     }
 
     func timeRanOut() {
-        guard !closed else { return }
-        export(disposition.exportsOnTimeout(store.settings.timeoutAction), capture) { _ in }
-        close()
+        close(exporting: disposition.exportsOnTimeout(store.settings.timeoutAction))
     }
 
     func pointerMoved() {
@@ -218,11 +264,6 @@ final class PreviewPanel: NSObject {
         })
     }
 
-    private func place() {
-        guard let visible = NSScreen.resolving(displayID: displayID)?.visibleFrame else { return }
-        panel.setFrameOrigin(NSPoint(x: visible.maxX - Self.margin - panel.frame.width, y: visible.minY + Self.margin))
-    }
-
     private func resize(to size: CGSize) {
         panel.setFrame(anchored(size), display: true)
     }
@@ -251,7 +292,7 @@ final class PreviewPanel: NSObject {
             hover.park(at: pointer())
         }
         if !new.closesAfterExport { cancelClosing() }
-        guard new.hideDelay != old.hideDelay else { return }
+        guard autoHides, new.hideDelay != old.hideDelay else { return }
         if new.hideDelay == .immediately {
             timeRanOut()
         } else {
@@ -309,7 +350,7 @@ final class PreviewPanel: NSObject {
     private func dragEnded(dropped: Bool) {
         isDragging = false
         if dropped {
-            DispatchQueue.main.async { self.close() }
+            DispatchQueue.main.async { self.discard() }
         } else {
             resumeHiding(from: .drag)
             pointerMoved()

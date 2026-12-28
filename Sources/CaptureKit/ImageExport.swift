@@ -19,45 +19,62 @@ enum ImageFormat {
     }
 }
 
-typealias Exporter = @MainActor (_ exports: ExportSet, _ capture: Capture, _ onFinish: @escaping @MainActor (_ failed: ExportSet) -> Void) -> Void
+struct ExportFailure: Equatable, Sendable {
+    var save: String?
+    var copy: String?
+
+    var exports: ExportSet {
+        var exports: ExportSet = []
+        if save != nil { exports.insert(.save) }
+        if copy != nil { exports.insert(.copy) }
+        return exports
+    }
+}
+
+typealias Exporter = @MainActor (_ exports: ExportSet, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) -> Void
 
 enum ImageExport {
     static let format = ImageFormat.png
     private static let queue = DispatchQueue(label: "capture.export", qos: .userInitiated)
+    private static let encodingFailure = "The image couldn't be turned into a PNG file."
 
     static let perform: Exporter = { exports, capture, onFinish in
-        guard !exports.isEmpty else { return onFinish([]) }
+        guard !exports.isEmpty else { return onFinish(nil) }
         let image = capture.image, scale = capture.scale
         let name = fileName(for: capture.date)
         queue.async {
             let data = encode(image, scale: scale)
-            let saved = !exports.contains(.save) || data.map { save($0, name: name) } == true
-            DispatchQueue.main.async {
-                let copied = !exports.contains(.copy) || data.map(copy) == true
-                var failed: ExportSet = []
-                if !saved { failed.insert(.save) }
-                if !copied { failed.insert(.copy) }
-                if !failed.isEmpty { NSSound.beep() }
-                onFinish(failed)
+            var failure = ExportFailure()
+            if exports.contains(.save) {
+                failure.save = if let data { save(data, name: name, in: desktop) } else { encodingFailure }
+            }
+            DispatchQueue.main.async { [failure] in
+                var failure = failure
+                if exports.contains(.copy) {
+                    failure.copy = if let data { copy(data) } else { encodingFailure }
+                }
+                guard !failure.exports.isEmpty else { return onFinish(nil) }
+                NSSound.beep()
+                onFinish(failure)
             }
         }
     }
 
-    private static func copy(_ data: Data) -> Bool {
+    private static func copy(_ data: Data) -> String? {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        return pasteboard.setData(data, forType: NSPasteboard.PasteboardType(format.type.identifier))
+        let copied = pasteboard.setData(data, forType: NSPasteboard.PasteboardType(format.type.identifier))
+        return copied ? nil : "The clipboard didn't accept the image."
     }
 
-    private static func save(_ data: Data, name: String) -> Bool {
-        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-        let url = uniqueURL(in: desktop, name: name)
+    static func save(_ data: Data, name: String, in directory: URL) -> String? {
+        let url = uniqueURL(in: directory, name: name)
         do {
             try data.write(to: url, options: .withoutOverwriting)
-            return true
+            return nil
         } catch {
             Logger.capture.error("Saving \(url.path) failed: \(error.localizedDescription)")
-            return false
+            return error.localizedDescription
         }
     }
 
@@ -93,6 +110,10 @@ enum ImageExport {
                 if modified < cutoff { try? manager.removeItem(at: entry) }
             }
         }
+    }
+
+    private static var desktop: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
     }
 
     private static var dragDirectory: URL {

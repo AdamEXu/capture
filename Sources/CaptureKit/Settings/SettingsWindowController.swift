@@ -11,7 +11,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var content: SettingsView?
     private var observation: SettingsObservation?
-    private var previousApp: NSRunningApplication?
+    private var focus: FocusReturn?
     private var isCompact = false
     private var transition = 0
 
@@ -20,7 +20,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
+        focus = FocusReturn() ?? focus
         let window = window ?? makeWindow()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -127,11 +127,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window?.delegate = nil
         window = nil
         content = nil
-        if NSApp.isActive, let previousApp, !previousApp.isTerminated {
-            NSApp.yieldActivation(to: previousApp)
-            previousApp.activate(from: .current)
-        }
-        previousApp = nil
+        focus?.restore()
+        focus = nil
     }
 }
 

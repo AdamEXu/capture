@@ -31,6 +31,8 @@ enum ScreenRecording {
         ]
         guard (try? process.run()) != nil else { return }
         NSApp.terminate(nil)
+        // Only a cancelled quit gets here. Left running, the shell would reopen capture after some later quit.
+        process.terminate()
     }
 }
 

@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        setup.terminate { sender.reply(toApplicationShouldTerminate: true) } ? .terminateLater : .terminateNow
+        let reply = QuitDecision.make(prepare: { capture?.prepareToQuit(then: $0) ?? true }, closeSetup: setup.terminate) {
+            sender.reply(toApplicationShouldTerminate: $0)
+        }
+        if reply == .terminateLater { (sender as? CaptureApplication)?.isAwaitingQuitReply = true }
+        return reply
     }
 }

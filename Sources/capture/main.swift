@@ -5,7 +5,7 @@ let isSetupProcess = CommandLine.arguments.dropFirst().first == SetupProcess.arg
 signal(SIGUSR1, SIG_IGN)
 signal(SIGUSR2, SIG_IGN)
 
-let app = NSApplication.shared
+let app = isSetupProcess ? NSApplication.shared : CaptureApplication.shared
 let delegate: NSApplicationDelegate = isSetupProcess ? SetupAppDelegate() : AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
