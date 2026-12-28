@@ -17,10 +17,12 @@ final class CaptureApplication: NSApplication {
 
     // Quitting can wait for a save or an alert. Waiting inside a main queue block would keep the save's own
     // completion from running, and waiting inside a modal session would keep its alert from being answered.
+    // Waiting inside a run loop block would keep the blocks queued behind it, such as the next alert, from running.
     static func whenIdle(_ action: @escaping @MainActor () -> Void) {
-        RunLoop.main.perform(inModes: [.default]) {
+        let timer = Timer(timeInterval: 0, repeats: false) { _ in
             MainActor.assumeIsolated { action() }
         }
+        RunLoop.main.add(timer, forMode: .default)
     }
 }
 
