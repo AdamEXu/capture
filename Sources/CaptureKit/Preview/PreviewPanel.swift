@@ -2,7 +2,10 @@ import AppKit
 
 @MainActor
 final class PreviewPanel: NSObject {
+    private enum Closing { case confirming, due }
+
     private static let margin: CGFloat = 16
+    private static let confirmationTime: TimeInterval = 0.8
 
     let capture: Capture
     let view: PreviewView
@@ -19,6 +22,9 @@ final class PreviewPanel: NSObject {
     private var clickGuard = ClickGuard()
     private var clock = AutoHideClock()
     private var hideTimer: Timer?
+    private var closing: Closing?
+    private var closeTimer: Timer?
+    private var exportsInFlight = 0
     private var openMenu: NSMenu?
     private var isDragging = false
     private var closed = false
@@ -74,6 +80,7 @@ final class PreviewPanel: NSObject {
         closed = true
         observation?.cancel()
         hideTimer?.invalidate()
+        closeTimer?.invalidate()
         openMenu?.cancelTracking()
         panel.orderOut(nil)
         panel.contentView = nil
@@ -102,19 +109,53 @@ final class PreviewPanel: NSObject {
             close()
             return
         }
+        if settings.closesAfterExport { closeAfterConfirming(action) }
         view.showConfirmation(for: action)
         panel.releaseKey()
     }
 
+    func confirmationEnded() {
+        guard closing != nil else { return }
+        closing = .due
+        closeIfDone()
+    }
+
     private func exportNow(_ exports: ExportSet) {
         disposition.record(exports)
+        exportsInFlight += 1
         export(exports, capture) { [weak self] failed in
             guard let self, !self.closed else { return }
+            self.exportsInFlight -= 1
+            guard !failed.isEmpty else { return self.closeIfDone() }
             self.disposition.retract(failed)
             for action in PreviewAction.allCases where !failed.isDisjoint(with: action.exports) {
                 self.view.cancelConfirmation(for: action)
             }
+            self.cancelClosing()
         }
+    }
+
+    private func closeAfterConfirming(_ action: PreviewAction) {
+        closing = .confirming
+        if settings.corners.assigned.contains(where: { $0.action == action }) { view.setRevealed(true) }
+        closeTimer?.invalidate()
+        let timer = Timer(timeInterval: Self.confirmationTime, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.confirmationEnded() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        closeTimer = timer
+    }
+
+    private func closeIfDone() {
+        guard closing == .due, exportsInFlight == 0, openMenu == nil, !isDragging else { return }
+        close()
+    }
+
+    private func cancelClosing() {
+        guard closing != nil else { return }
+        closing = nil
+        closeTimer?.invalidate()
+        view.setRevealed(hover.isHovered)
     }
 
     func timeRanOut() {
@@ -135,7 +176,7 @@ final class PreviewPanel: NSObject {
         } else {
             resumeHiding(from: .hover)
         }
-        view.setRevealed(hover.isHovered)
+        if closing == nil { view.setRevealed(hover.isHovered) }
     }
 
     func makeMenu() -> NSMenu {
@@ -209,6 +250,7 @@ final class PreviewPanel: NSObject {
             view.corners = new.corners
             hover.park(at: pointer())
         }
+        if !new.closesAfterExport { cancelClosing() }
         guard new.hideDelay != old.hideDelay else { return }
         if new.hideDelay == .immediately {
             timeRanOut()
@@ -248,6 +290,7 @@ final class PreviewPanel: NSObject {
         openMenu = nil
         resumeHiding(from: .menu)
         pointerMoved()
+        closeIfDone()
     }
 
     @objc private func performMenuItem(_ item: NSMenuItem) {
@@ -270,6 +313,7 @@ final class PreviewPanel: NSObject {
         } else {
             resumeHiding(from: .drag)
             pointerMoved()
+            closeIfDone()
         }
     }
 

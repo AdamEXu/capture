@@ -11,7 +11,11 @@ final class SettingsView: NSView {
     let timingCard: TimingCard
 
     init(settings: CaptureSettings, update: @escaping (@escaping (inout CaptureSettings) -> Void) -> Void) {
-        cornerCard = CornerCard(corners: settings.corners) { corner, action in update { $0.corners[corner] = action } }
+        cornerCard = CornerCard(
+            corners: settings.corners,
+            onChange: { corner, action in update { $0.corners[corner] = action } },
+            onCloseAfterExport: { closes in update { $0.closesAfterExport = closes } }
+        )
         timingCard = TimingCard(
             onDelay: { delay in update { $0.hideDelay = delay } },
             onAction: { action in update { $0.timeoutAction = action } }
@@ -41,30 +45,37 @@ final class SettingsView: NSView {
     }
 
     func show(_ settings: CaptureSettings) {
-        cornerCard.show(settings.corners)
+        cornerCard.show(settings)
         timingCard.show(settings)
     }
 }
 
 final class CornerCard: SettingsCard {
-    static let height: CGFloat = 256
+    private static let previewHeight: CGFloat = 256
+    static let height = previewHeight + rowHeight
     private static let imageSize = CGSize(width: 292, height: 189)
     private static let metrics = PreviewMetrics(scale: 1.35)
     private static let popUpWidth: CGFloat = 100
 
+    let closeSwitch = NSSwitch()
+    private let onCloseAfterExport: (Bool) -> Void
     private var corners: CornerActions
     private var popUps: [PreviewCorner: ChoicePopUp<PreviewAction?>] = [:]
     private var preview: PreviewView?
     private var previewIsDark = false
 
-    init(corners: CornerActions, onChange: @escaping (PreviewCorner, PreviewAction?) -> Void) {
+    init(
+        corners: CornerActions, onChange: @escaping (PreviewCorner, PreviewAction?) -> Void,
+        onCloseAfterExport: @escaping (Bool) -> Void
+    ) {
         self.corners = corners
+        self.onCloseAfterExport = onCloseAfterExport
         super.init(frame: .zero)
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
 
         let everyCorner = CornerActions(topLeft: .save, topRight: .save, bottomLeft: .save, bottomRight: .save)
         let layout = PreviewLayout.hovered(image: Self.imageSize, corners: everyCorner, metrics: Self.metrics)
-        let previewTop = (Self.height - layout.panelFrame.height) / 2
+        let previewTop = (Self.previewHeight - layout.panelFrame.height) / 2
         for button in layout.buttons {
             let corner = button.corner
             let popUp = ChoicePopUp<PreviewAction?>(
@@ -86,16 +97,24 @@ final class CornerCard: SettingsCard {
                     : popUp.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
             ])
         }
+        closeSwitch.target = self
+        closeSwitch.action = #selector(toggleClose)
+        addSeparator(centerY: Self.previewHeight)
+        addRow(NSTextField(labelWithString: "Close preview after Copy or Save"), closeSwitch, centerY: Self.previewHeight + Self.rowHeight / 2)
         updatePreview()
-        show(corners)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ corners: CornerActions) {
-        self.corners = corners
+    func show(_ settings: CaptureSettings) {
+        corners = settings.corners
         preview?.corners = corners
         for (corner, popUp) in popUps { popUp.select(corners[corner]) }
+        closeSwitch.state = settings.closesAfterExport ? .on : .off
+    }
+
+    @objc private func toggleClose() {
+        onCloseAfterExport(closeSwitch.state == .on)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -115,7 +134,7 @@ final class CornerCard: SettingsCard {
         addSubview(preview)
         NSLayoutConstraint.activate([
             preview.centerXAnchor.constraint(equalTo: centerXAnchor),
-            preview.centerYAnchor.constraint(equalTo: centerYAnchor),
+            preview.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.previewHeight / 2),
         ])
         self.preview = preview
         previewIsDark = isDark
@@ -134,7 +153,6 @@ private extension PreviewCorner {
 }
 
 final class TimingCard: SettingsCard {
-    private static let rowHeight: CGFloat = 45
     static let height = rowHeight * 2
     private static let minimumPopUpWidth: CGFloat = 123
 
@@ -155,20 +173,12 @@ final class TimingCard: SettingsCard {
         )
         super.init(frame: .zero)
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
-        let delayLabel = NSTextField(labelWithString: "Hide preview after")
-        delayPopUp.setAccessibilityLabel(delayLabel.stringValue)
-        addRow(delayLabel, delayPopUp, centerY: Self.rowHeight / 2)
+        addRow(NSTextField(labelWithString: "Hide preview after"), delayPopUp, centerY: Self.rowHeight / 2)
+        addSeparator(centerY: Self.rowHeight)
         addRow(actionLabel, actionPopUp, centerY: Self.rowHeight * 1.5)
-        delayPopUp.widthAnchor.constraint(equalTo: actionPopUp.widthAnchor).isActive = true
-
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(separator)
         NSLayoutConstraint.activate([
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            separator.centerYAnchor.constraint(equalTo: centerYAnchor),
+            delayPopUp.widthAnchor.constraint(equalTo: actionPopUp.widthAnchor),
+            delayPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumPopUpWidth),
         ])
     }
 
@@ -182,24 +192,11 @@ final class TimingCard: SettingsCard {
         actionLabel.stringValue = settings.hideDelay == .immediately ? "After capture" : "When time runs out"
         actionPopUp.setAccessibilityLabel(actionLabel.stringValue)
     }
-
-    private func addRow(_ label: NSTextField, _ popUp: NSPopUpButton, centerY: CGFloat) {
-        label.font = .systemFont(ofSize: 13)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        addSubview(popUp)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            label.centerYAnchor.constraint(equalTo: topAnchor, constant: centerY),
-            popUp.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            popUp.centerYAnchor.constraint(equalTo: topAnchor, constant: centerY),
-            popUp.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumPopUpWidth),
-        ])
-    }
 }
 
 class SettingsCard: NSView {
     static let inset: CGFloat = 17
+    static let rowHeight: CGFloat = 45
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -217,6 +214,32 @@ class SettingsCard: NSView {
         layer.borderWidth = 0.5
         layer.borderColor = NSColor.separatorColor.cgColor
         layer.backgroundColor = NSColor.quinarySystemFill.cgColor
+    }
+
+    func addRow(_ label: NSTextField, _ control: NSControl, centerY: CGFloat) {
+        label.font = .systemFont(ofSize: 13)
+        control.setAccessibilityLabel(label.stringValue)
+        for view in [label, control] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            view.centerYAnchor.constraint(equalTo: topAnchor, constant: centerY).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+            control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+        ])
+    }
+
+    func addSeparator(centerY: CGFloat) {
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(separator)
+        NSLayoutConstraint.activate([
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+            separator.centerYAnchor.constraint(equalTo: topAnchor, constant: centerY),
+        ])
     }
 }
 

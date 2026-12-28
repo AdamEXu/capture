@@ -20,6 +20,19 @@ struct SettingsViewTests {
         #expect(corners.allSatisfy { titles($0) == ["Save", "Copy", "Discard", "-", "None"] })
     }
 
+    @Test func theCloseSwitchShowsAndChangesTheSetting() {
+        var settings = CaptureSettings()
+        let card = SettingsView(settings: settings) { $0(&settings) }.cornerCard
+        #expect(card.closeSwitch.state == .on)
+        #expect(card.closeSwitch.accessibilityLabel() == "Close preview after Copy or Save")
+        card.closeSwitch.state = .off
+        card.closeSwitch.sendAction(card.closeSwitch.action, to: card.closeSwitch.target)
+        #expect(!settings.closesAfterExport)
+        settings.closesAfterExport = true
+        card.show(settings)
+        #expect(card.closeSwitch.state == .on)
+    }
+
     @Test func theActionRowFollowsTheDelay() {
         var settings = CaptureSettings()
         let card = SettingsView(settings: settings) { _ in }.timingCard

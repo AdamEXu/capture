@@ -159,6 +159,7 @@ enum TimeoutAction: String, CaseIterable, Sendable {
 
 struct CaptureSettings: Equatable, Sendable {
     var corners = CornerActions()
+    var closesAfterExport = true
     var hideDelay = HideDelay.default
     var timeoutAction = TimeoutAction.save
 }

@@ -8,7 +8,7 @@ final class PreviewPanelTests {
     private final class Log {
         var exports: [ExportSet] = []
         var closes = 0
-        var fail: (@MainActor (ExportSet) -> Void)?
+        var finish: (@MainActor (_ failed: ExportSet) -> Void)?
         var written: [ExportSet] { exports.filter { !$0.isEmpty } }
     }
 
@@ -35,9 +35,9 @@ final class PreviewPanelTests {
         let image = try #require(context.makeImage())
         let panel = PreviewPanel(
             capture: Capture(image: image, scale: 2, screen: screen, date: Date()), store: store,
-            export: { [log] exports, _, onFailure in
+            export: { [log] exports, _, onFinish in
                 log.exports.append(exports)
-                log.fail = onFailure
+                log.finish = onFinish
             },
             onClose: { [log] _ in log.closes += 1 }
         )
@@ -53,6 +53,7 @@ final class PreviewPanelTests {
     }
 
     @Test func savingTwiceWritesOneFileAndKeepsThePreview() throws {
+        store.update { $0.closesAfterExport = false }
         let panel = try makePanel()
         panel.perform(.save)
         panel.perform(.save)
@@ -63,7 +64,7 @@ final class PreviewPanelTests {
     @Test func aFailedSaveCanBeRetried() throws {
         let panel = try makePanel()
         panel.perform(.save)
-        log.fail?(.save)
+        log.finish?(.save)
         panel.perform(.save)
         #expect(log.exports == [.save, .save])
         panel.timeRanOut()
@@ -73,13 +74,112 @@ final class PreviewPanelTests {
     @Test func aFailedSaveIsTriedAgainOnTimeoutAndReplacement() throws {
         let timedOut = try makePanel()
         timedOut.perform(.save)
-        log.fail?(.save)
+        log.finish?(.save)
         timedOut.timeRanOut()
         let replaced = try makePanel()
         replaced.perform(.save)
-        log.fail?(.save)
+        log.finish?(.save)
         replaced.resolveForReplacement()
         #expect(log.exports == [.save, .save, .save, .save])
+    }
+
+    @Test(arguments: [PreviewAction.save, .copy])
+    func aFinishedExportClosesThePreviewAfterTheCheckmark(action: PreviewAction) throws {
+        let panel = try makePanel()
+        panel.perform(action)
+        log.finish?([])
+        #expect(log.closes == 0)
+        panel.confirmationEnded()
+        #expect(log.closes == 1)
+        #expect(log.exports == [action.exports])
+    }
+
+    @Test func theCheckmarkTimerClosesThePreview() async throws {
+        let panel = try makePanel()
+        panel.perform(.copy)
+        log.finish?([])
+        for _ in 0..<100 where log.closes == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(log.closes == 1)
+        _ = panel
+    }
+
+    @Test func aSlowSaveClosesThePreviewOnlyOnceItIsWritten() throws {
+        let panel = try makePanel()
+        panel.perform(.save)
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        log.finish?([])
+        #expect(log.closes == 1)
+    }
+
+    @Test func aFailedSaveKeepsThePreviewOpenUntilARetryWorks() throws {
+        let panel = try makePanel()
+        panel.perform(.save)
+        log.finish?(.save)
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        panel.perform(.save)
+        log.finish?([])
+        panel.confirmationEnded()
+        #expect(log.closes == 1)
+    }
+
+    @Test func aFailedSaveKeepsThePreviewOpenEvenWhenACopyWorked() throws {
+        let panel = try makePanel()
+        panel.perform(.copy)
+        let finishCopy = log.finish
+        panel.perform(.save)
+        finishCopy?([])
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        log.finish?(.save)
+        #expect(log.closes == 0)
+    }
+
+    @Test func closingAfterCopyOrSaveFollowsTheSettingAtOnce() throws {
+        store.update { $0.closesAfterExport = false }
+        let panel = try makePanel()
+        panel.perform(.save)
+        log.finish?([])
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+
+        store.update { $0.closesAfterExport = true }
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        panel.perform(.copy)
+        log.finish?([])
+        store.update { $0.closesAfterExport = false }
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+
+        store.update { $0.closesAfterExport = true }
+        panel.perform(.save)
+        panel.confirmationEnded()
+        #expect(log.closes == 1)
+        #expect(log.exports == [.save, .copy])
+    }
+
+    @Test func aDragDelaysClosing() throws {
+        let panel = try makePanel()
+        panel.perform(.copy)
+        log.finish?([])
+        panel.view.thumbnail.onDragBegan?()
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        panel.view.thumbnail.onDragEnded?(false)
+        #expect(log.closes == 1)
+    }
+
+    @Test func theCheckmarkShowsAwayFromThePointer() throws {
+        let panel = try makePanel()
+        panel.perform(.save)
+        #expect(panel.view.targetButtons.contains { $0.action == .save })
+        panel.pointer = { CGPoint(x: -5000, y: -5000) }
+        panel.pointerMoved()
+        #expect(!panel.view.targetButtons.isEmpty)
+        log.finish?(.save)
+        #expect(panel.view.targetButtons.isEmpty)
     }
 
     @Test func timeoutActionRunsOnlyWhenNothingWasDone() throws {

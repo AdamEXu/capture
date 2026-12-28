@@ -4,6 +4,7 @@ import Foundation
 final class SettingsStore {
     static let shared = SettingsStore(defaults: .standard)
 
+    private static let closeAfterExportKey = "previewCloseAfterExport"
     private static let hideAfterKey = "previewHideAfter"
     private static let timeoutActionKey = "previewTimeoutAction"
     private static let noAction = "none"
@@ -39,6 +40,7 @@ final class SettingsStore {
         for corner in PreviewCorner.allCases where new.corners[corner] != old.corners[corner] {
             defaults.set(new.corners[corner]?.rawValue ?? Self.noAction, forKey: Self.key(for: corner))
         }
+        if new.closesAfterExport != old.closesAfterExport { defaults.set(new.closesAfterExport, forKey: Self.closeAfterExportKey) }
         if new.hideDelay != old.hideDelay { defaults.set(new.hideDelay.storedValue, forKey: Self.hideAfterKey) }
         if new.timeoutAction != old.timeoutAction { defaults.set(new.timeoutAction.rawValue, forKey: Self.timeoutActionKey) }
     }
@@ -53,6 +55,7 @@ final class SettingsStore {
                 settings.corners[corner] = action
             }
         }
+        if let closes = defaults.object(forKey: closeAfterExportKey) as? Bool { settings.closesAfterExport = closes }
         settings.hideDelay = HideDelay(storedValue: defaults.object(forKey: hideAfterKey) as? Int)
         if let stored = defaults.object(forKey: timeoutActionKey) as? String, let action = TimeoutAction(rawValue: stored) {
             settings.timeoutAction = action

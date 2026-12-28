@@ -8,6 +8,7 @@ struct CaptureSettingsTests {
         #expect(settings.corners[.topRight] == nil)
         #expect(settings.corners[.bottomLeft] == .save)
         #expect(settings.corners[.bottomRight] == .copy)
+        #expect(settings.closesAfterExport)
         #expect(settings.hideDelay == .seconds(15))
         #expect(settings.timeoutAction == .save)
     }
