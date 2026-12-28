@@ -139,26 +139,17 @@ struct PreviewLayoutTests {
         return problems
     }
 
-    @Test func alignedMovesEverythingTogether() {
-        let layout = PreviewLayout.hovered(image: CGSize(width: 216, height: 44), corners: CornerActions())
-        let aligned = layout.aligned(bottomRightIn: CGSize(width: 300, height: 200))
-        #expect(aligned.panelFrame == CGRect(x: 76, y: 84, width: 224, height: 116))
-        #expect(aligned.imageFrame == CGRect(x: 80, y: 120, width: 216, height: 44))
-        #expect(aligned.buttons.map(\.frame) == layout.buttons.map { $0.frame.offsetBy(dx: 76, dy: 84) })
-        #expect(aligned.growth == layout.growth)
-    }
-
-    @Test func imageSlidesOnlyForBottomAndRightBands() {
-        func slide(_ image: CGSize, _ corners: CornerActions) -> CGVector {
-            let host = PreviewLayout.hovered(image: image, corners: corners).panelFrame.size
-            let rest = PreviewLayout.resting(image: image).aligned(bottomRightIn: host).imageFrame
-            let hovered = PreviewLayout.hovered(image: image, corners: corners).imageFrame
-            return CGVector(dx: hovered.minX - rest.minX, dy: hovered.minY - rest.minY)
+    @Test func pictureSizes() {
+        func picture(_ width: Int, _ height: Int) -> CGSize {
+            let box = PreviewLayout.thumbnailSize(pixelWidth: width, pixelHeight: height, scale: 1)
+            return PreviewLayout.pictureSize(in: box, pixelWidth: width, pixelHeight: height)
         }
-        #expect(slide(CGSize(width: 216, height: 44), CornerActions()) == CGVector(dx: 0, dy: -32))
-        #expect(slide(CGSize(width: 216, height: 30), Self.only(.topLeft)) == .zero)
-        #expect(slide(CGSize(width: 44, height: 140), CornerActions()) == CGVector(dx: -32, dy: 0))
-        #expect(slide(CGSize(width: 30, height: 140), Self.only(.topLeft)) == .zero)
+        #expect(picture(3024, 1964) == CGSize(width: 216, height: 140))
+        #expect(picture(600, 120) == CGSize(width: 216, height: 43))
+        #expect(picture(300, 8) == CGSize(width: 216, height: 6))
+        #expect(picture(8, 300) == CGSize(width: 3.5, height: 140))
+        #expect(picture(3000, 1) == CGSize(width: 216, height: 1))
+        #expect(picture(10, 5) == CGSize(width: 24, height: 12))
     }
 
     @Test func metrics() {

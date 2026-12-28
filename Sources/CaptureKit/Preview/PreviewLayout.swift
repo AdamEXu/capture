@@ -63,6 +63,15 @@ struct PreviewLayout: Equatable, Sendable {
         )
     }
 
+    // A side raised to the minimum leaves the box larger than the picture, which keeps its proportions.
+    static func pictureSize(in box: CGSize, pixelWidth: Int, pixelHeight: Int) -> CGSize {
+        guard min(box.width, box.height) <= minimumThumbnailSide else { return box }
+        let width = CGFloat(pixelWidth), height = CGFloat(pixelHeight)
+        let fit = min(box.width / width, box.height / height)
+        func side(_ length: CGFloat) -> CGFloat { max((length * fit * 2).rounded() / 2, 1) }
+        return CGSize(width: side(width), height: side(height))
+    }
+
     static func resting(image: CGSize, metrics: PreviewMetrics = .standard) -> PreviewLayout {
         framed(image: image, metrics: metrics, buttons: [])
     }
@@ -73,18 +82,6 @@ struct PreviewLayout: Equatable, Sendable {
             return framed(image: image, metrics: metrics, buttons: assigned)
         }
         return banded(image: image, metrics: metrics, buttons: assigned)
-    }
-
-    func aligned(bottomRightIn host: CGSize) -> PreviewLayout {
-        let dx = host.width - panelFrame.maxX, dy = host.height - panelFrame.maxY
-        return PreviewLayout(
-            growth: growth,
-            panelFrame: panelFrame.offsetBy(dx: dx, dy: dy),
-            imageFrame: imageFrame.offsetBy(dx: dx, dy: dy),
-            buttons: buttons.map {
-                Button(corner: $0.corner, action: $0.action, frame: $0.frame.offsetBy(dx: dx, dy: dy), onBand: $0.onBand)
-            }
-        )
     }
 
     private static func fits(_ corners: [PreviewCorner], in image: CGSize, metrics: PreviewMetrics) -> Bool {

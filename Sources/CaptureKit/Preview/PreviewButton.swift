@@ -18,7 +18,7 @@ final class PreviewButton: NSGlassEffectView {
         if let tone {
             appearance = NSAppearance(named: tone == .light ? .aqua : .darkAqua)
         }
-        control.setAccessibilityElement(false)
+        control.cell?.setAccessibilityElement(false)
         control.refusesFirstResponder = true
         showIcon()
         contentView = control
@@ -30,8 +30,8 @@ final class PreviewButton: NSGlassEffectView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     func enable(canPress: @escaping () -> Bool, onPress: @escaping () -> Void) {
-        control.setAccessibilityElement(true)
-        control.setAccessibilityLabel(action.title)
+        control.cell?.setAccessibilityElement(true)
+        control.cell?.setAccessibilityLabel(action.title)
         control.refusesFirstResponder = false
         control.toolTip = action.toolTip
         control.canPress = canPress
@@ -46,6 +46,12 @@ final class PreviewButton: NSGlassEffectView {
         }
         RunLoop.main.add(timer, forMode: .common)
         confirmation = timer
+    }
+
+    func cancelConfirmation() {
+        guard confirmation?.isValid == true else { return }
+        confirmation?.invalidate()
+        showIcon()
     }
 
     private func showIcon() {

@@ -69,6 +69,7 @@ final class PreviewView: NSView {
     let thumbnail: ThumbnailView
     private(set) var isRevealed = false
     private let imageSize: CGSize
+    private let pictureSize: CGSize
     private let metrics: PreviewMetrics
     private let mode: Mode
     private let tone: ButtonTone
@@ -80,12 +81,14 @@ final class PreviewView: NSView {
 
     init(image: CGImage, imageSize: CGSize, metrics: PreviewMetrics, corners: CornerActions, mode: Mode) {
         self.imageSize = imageSize
+        pictureSize = PreviewLayout.pictureSize(in: imageSize, pixelWidth: image.width, pixelHeight: image.height)
         self.metrics = metrics
         self.corners = corners
         self.mode = mode
         tone = ImageBrightness.tone(for: image)
-        thumbnail = ThumbnailView(image: NSImage(cgImage: image, size: .zero), cornerRadius: metrics.imageRadius)
-        hairline = HairlineView(cornerRadius: metrics.imageRadius)
+        let pictureRadius = min(metrics.imageRadius, pictureSize.width / 2, pictureSize.height / 2)
+        thumbnail = ThumbnailView(image: NSImage(cgImage: image, size: .zero), cornerRadius: pictureRadius)
+        hairline = HairlineView(cornerRadius: pictureRadius)
         pose = Pose(PreviewLayout.resting(image: imageSize, metrics: metrics))
         super.init(frame: CGRect(origin: .zero, size: pose.panel))
         // The window shadow follows this clip; from the glass alone it is sometimes cast with square corners.
@@ -100,6 +103,7 @@ final class PreviewView: NSView {
         if mode == .panel {
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
         } else {
+            thumbnail.cell?.setAccessibilityElement(false)
             update(animated: false)
         }
     }
@@ -125,6 +129,10 @@ final class PreviewView: NSView {
 
     func showConfirmation(for action: PreviewAction) {
         for item in placed where item.button.action == action { item.view.showConfirmation() }
+    }
+
+    func cancelConfirmation(for action: PreviewAction) {
+        for item in placed where item.button.action == action { item.view.cancelConfirmation() }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -251,9 +259,15 @@ final class PreviewView: NSView {
             width: pose.panel.width, height: pose.panel.height
         )
         glass.frame = panel
-        thumbnail.frame = CGRect(
+        let box = CGRect(
             x: panel.maxX - pose.trailing.width - imageSize.width, y: panel.maxY - pose.trailing.height - imageSize.height,
             width: imageSize.width, height: imageSize.height
+        )
+        thumbnail.hitFrame = box
+        thumbnail.frame = CGRect(
+            x: box.minX + (box.width - pictureSize.width).rounded(.down) / 2,
+            y: box.minY + (box.height - pictureSize.height).rounded(.down) / 2,
+            width: pictureSize.width, height: pictureSize.height
         )
         hairline.frame = thumbnail.frame
         for item in placed {
@@ -297,11 +311,13 @@ final class ThumbnailView: NSImageView, NSDraggingSource {
     var dragItem: (() -> NSPasteboardItem?)?
     var onDragBegan: (() -> Void)?
     var onDragEnded: ((_ dropped: Bool) -> Void)?
-    private var pressEvent: NSEvent?
+    // A very thin picture stays easy to grab: the whole box around it starts a drag.
+    var hitFrame = CGRect.zero
+    private var press: (event: NSEvent, location: CGPoint)?
 
     convenience init(image: NSImage, cornerRadius: CGFloat) {
         self.init(image: image)
-        imageScaling = .scaleProportionallyUpOrDown
+        imageScaling = .scaleAxesIndependently
         wantsLayer = true
         layer?.cornerRadius = cornerRadius
         layer?.cornerCurve = .continuous
@@ -313,25 +329,30 @@ final class ThumbnailView: NSImageView, NSDraggingSource {
     override var needsPanelToBecomeKey: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        hitFrame.contains(point) ? self : nil
+    }
+
     override func mouseDown(with event: NSEvent) {
-        pressEvent = event
+        press = (event, NSEvent.mouseLocation)
         onPress?()
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let press = pressEvent else { return }
-        let start = press.locationInWindow, point = event.locationInWindow
-        guard hypot(point.x - start.x, point.y - start.y) >= Self.dragThreshold else { return }
-        pressEvent = nil
+        guard let press else { return }
+        // The window can resize under a still pointer, so distance is measured on screen.
+        let point = NSEvent.mouseLocation
+        guard hypot(point.x - press.location.x, point.y - press.location.y) >= Self.dragThreshold else { return }
+        self.press = nil
         guard let item = dragItem?() else { return }
         let dragging = NSDraggingItem(pasteboardWriter: item)
         dragging.setDraggingFrame(bounds, contents: dragImage())
-        beginDraggingSession(with: [dragging], event: press, source: self)
+        beginDraggingSession(with: [dragging], event: press.event, source: self)
         onDragBegan?()
     }
 
     override func mouseUp(with event: NSEvent) {
-        pressEvent = nil
+        press = nil
     }
 
     private func dragImage() -> NSImage? {

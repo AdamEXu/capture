@@ -8,6 +8,7 @@ final class PreviewPanelTests {
     private final class Log {
         var exports: [ExportSet] = []
         var closes = 0
+        var fail: (@MainActor (ExportSet) -> Void)?
         var written: [ExportSet] { exports.filter { !$0.isEmpty } }
     }
 
@@ -32,11 +33,16 @@ final class PreviewPanelTests {
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         let image = try #require(context.makeImage())
-        return PreviewPanel(
+        let panel = PreviewPanel(
             capture: Capture(image: image, scale: 2, screen: screen, date: Date()), store: store,
-            export: { [log] exports, _ in log.exports.append(exports) },
+            export: { [log] exports, _, onFailure in
+                log.exports.append(exports)
+                log.fail = onFailure
+            },
             onClose: { [log] _ in log.closes += 1 }
         )
+        panel.view.layoutSubtreeIfNeeded()
+        return panel
     }
 
     private func hover(_ panel: PreviewPanel) throws {
@@ -52,6 +58,28 @@ final class PreviewPanelTests {
         panel.perform(.save)
         #expect(log.exports == [.save])
         #expect(log.closes == 0)
+    }
+
+    @Test func aFailedSaveCanBeRetried() throws {
+        let panel = try makePanel()
+        panel.perform(.save)
+        log.fail?(.save)
+        panel.perform(.save)
+        #expect(log.exports == [.save, .save])
+        panel.timeRanOut()
+        #expect(log.written == [.save, .save])
+    }
+
+    @Test func aFailedSaveIsTriedAgainOnTimeoutAndReplacement() throws {
+        let timedOut = try makePanel()
+        timedOut.perform(.save)
+        log.fail?(.save)
+        timedOut.timeRanOut()
+        let replaced = try makePanel()
+        replaced.perform(.save)
+        log.fail?(.save)
+        replaced.resolveForReplacement()
+        #expect(log.exports == [.save, .save, .save, .save])
     }
 
     @Test func timeoutActionRunsOnlyWhenNothingWasDone() throws {
@@ -97,6 +125,46 @@ final class PreviewPanelTests {
         panel.pointer = { CGPoint(x: rest.minX - 10, y: rest.minY) }
         panel.pointerMoved()
         #expect(window.frame == rest)
+    }
+
+    @Test(arguments: [
+        (432, 88, CornerActions(), CGVector(dx: 0, dy: 32)),
+        (432, 60, CornerActions(topLeft: .copy, topRight: nil, bottomLeft: nil, bottomRight: nil), .zero),
+        (88, 280, CornerActions(), CGVector(dx: -32, dy: 0)),
+        (60, 280, CornerActions(topLeft: .copy, topRight: nil, bottomLeft: nil, bottomRight: nil), .zero),
+    ])
+    func imageSlidesOnlyForBottomAndRightBands(width: Int, height: Int, corners: CornerActions, slide: CGVector) throws {
+        store.update { $0.corners = corners }
+        let panel = try makePanel(width: width, height: height)
+        let window = try #require(panel.view.window)
+        func imageOrigin() -> CGPoint {
+            window.convertToScreen(panel.view.convert(panel.view.thumbnail.frame, to: nil)).origin
+        }
+        let rest = imageOrigin()
+        try hover(panel)
+        let hovered = imageOrigin()
+        #expect(CGVector(dx: hovered.x - rest.x, dy: hovered.y - rest.y) == slide)
+    }
+
+    @Test func veryThinPicturesKeepTheirProportionsAndAFullSizeDragArea() throws {
+        let view = try makePanel(width: 600, height: 16).view
+        #expect(view.thumbnail.frame == CGRect(x: 4, y: 13, width: 216, height: 6))
+        #expect(view.hitTest(CGPoint(x: 100, y: 6)) === view.thumbnail)
+        #expect(view.hitTest(CGPoint(x: 100, y: 2)) !== view.thumbnail)
+    }
+
+    @Test func assistiveAppsCanReachEveryAction() throws {
+        let panel = try makePanel()
+        let actions = panel.view.thumbnail.cell?.accessibilityCustomActions()
+        #expect(actions?.map(\.name) == ["Save", "Copy", "Discard"])
+        #expect(actions?.first?.handler?() == true)
+        #expect(log.exports == [.save])
+
+        try hover(panel)
+        let buttons = panel.view.subviews.compactMap { ($0 as? PreviewButton)?.contentView as? NSButton }
+        #expect(buttons.count == 3)
+        #expect(buttons.allSatisfy { $0.cell?.isAccessibilityElement() == true && !$0.isAccessibilityElement() })
+        #expect(Set(buttons.compactMap { $0.cell?.accessibilityLabel() }) == ["Save", "Copy", "Discard"])
     }
 
     @Test func cornerChangesReachAHoveredPreview() throws {

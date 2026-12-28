@@ -9,7 +9,7 @@ final class PreviewPanel: NSObject {
     private let panel: KeyPanel
     private let displayID: CGDirectDisplayID?
     private let store: SettingsStore
-    private let export: @MainActor (ExportSet, Capture) -> Void
+    private let export: Exporter
     private let onClose: (PreviewPanel) -> Void
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     private var settings: CaptureSettings
@@ -26,7 +26,7 @@ final class PreviewPanel: NSObject {
 
     init(
         capture: Capture, store: SettingsStore,
-        export: @escaping @MainActor (ExportSet, Capture) -> Void = { ImageExport.perform($0, for: $1) },
+        export: @escaping Exporter = ImageExport.perform,
         onClose: @escaping (PreviewPanel) -> Void
     ) {
         self.capture = capture
@@ -81,7 +81,7 @@ final class PreviewPanel: NSObject {
     }
 
     func resolveForReplacement() {
-        export(disposition.exportsOnReplacement, capture)
+        export(disposition.exportsOnReplacement, capture) { _ in }
         close()
     }
 
@@ -95,21 +95,31 @@ final class PreviewPanel: NSObject {
         guard !closed else { return }
         switch action {
         case .save:
-            if !disposition.saved { export(.save, capture) }
-            disposition.saved = true
+            if !disposition.saved { exportNow(.save) }
         case .copy:
-            export(.copy, capture)
-            disposition.copied = true
+            exportNow(.copy)
         case .discard:
             close()
             return
         }
         view.showConfirmation(for: action)
+        panel.releaseKey()
+    }
+
+    private func exportNow(_ exports: ExportSet) {
+        disposition.record(exports)
+        export(exports, capture) { [weak self] failed in
+            guard let self, !self.closed else { return }
+            self.disposition.retract(failed)
+            for action in PreviewAction.allCases where !failed.isDisjoint(with: action.exports) {
+                self.view.cancelConfirmation(for: action)
+            }
+        }
     }
 
     func timeRanOut() {
         guard !closed else { return }
-        export(disposition.exportsOnTimeout(store.settings.timeoutAction), capture)
+        export(disposition.exportsOnTimeout(store.settings.timeoutAction), capture) { _ in }
         close()
     }
 
@@ -159,7 +169,7 @@ final class PreviewPanel: NSObject {
         view.thumbnail.dragItem = { [weak self] in self?.makeDragItem() }
         view.thumbnail.onDragBegan = { [weak self] in self?.dragBegan() }
         view.thumbnail.onDragEnded = { [weak self] in self?.dragEnded(dropped: $0) }
-        view.thumbnail.setAccessibilityCustomActions(PreviewAction.allCases.map { action in
+        view.thumbnail.cell?.setAccessibilityCustomActions(PreviewAction.allCases.map { action in
             NSAccessibilityCustomAction(name: action.title) { [weak self] in
                 self?.perform(action)
                 return true
@@ -290,6 +300,13 @@ private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     @objc func hasKeyAppearance() -> Bool { true }
+
+    // Ordering out is the only public way to hand the keyboard back to the frontmost app.
+    func releaseKey() {
+        guard isKeyWindow else { return }
+        orderOut(nil)
+        orderFrontRegardless()
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {

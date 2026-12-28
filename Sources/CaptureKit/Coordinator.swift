@@ -24,7 +24,7 @@ final class Coordinator {
     static let shared = Coordinator()
 
     private let store: SettingsStore
-    private let export: @MainActor (ExportSet, Capture) -> Void
+    private let export: Exporter
     private let present: @MainActor (PreviewPanel) -> Void
     private var busy = false
     private var session: RegionSession?
@@ -33,7 +33,7 @@ final class Coordinator {
 
     init(
         store: SettingsStore = .shared,
-        export: @escaping @MainActor (ExportSet, Capture) -> Void = { ImageExport.perform($0, for: $1) },
+        export: @escaping Exporter = ImageExport.perform,
         present: @escaping @MainActor (PreviewPanel) -> Void = { $0.show() }
     ) {
         self.store = store
@@ -82,13 +82,13 @@ final class Coordinator {
 
     func deliver(_ capture: Capture, toClipboard: Bool) {
         if toClipboard {
-            export(.copy, capture)
+            export(.copy, capture) { _ in }
             return
         }
         result?.resolveForReplacement()
         let settings = store.settings
         if settings.hideDelay == .immediately {
-            export(settings.timeoutAction.exports, capture)
+            export(settings.timeoutAction.exports, capture) { _ in }
             return
         }
         let panel = PreviewPanel(capture: capture, store: store, export: export) { [weak self] panel in
@@ -98,7 +98,8 @@ final class Coordinator {
         present(panel)
     }
 
-    // The frozen images and overlay frames belong to the old arrangement, so a capture in progress is dropped.
+    // The frozen images and overlay frames belong to the old arrangement, so a region capture is dropped.
+    // A full-screen capture is still delivered.
     private func screensDidChange() {
         generation += 1
         session?.cancel()

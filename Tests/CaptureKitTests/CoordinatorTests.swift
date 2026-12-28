@@ -23,7 +23,7 @@ final class CoordinatorTests {
         screen = try #require(NSScreen.screens.first)
         coordinator = Coordinator(
             store: store,
-            export: { [log] in log.exports.append(($0, $1.date)) },
+            export: { [log] exports, capture, _ in log.exports.append((exports, capture.date)) },
             present: { [log] in log.presented.append($0) }
         )
     }

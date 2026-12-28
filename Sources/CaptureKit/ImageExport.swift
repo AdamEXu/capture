@@ -19,19 +19,24 @@ enum ImageFormat {
     }
 }
 
+typealias Exporter = @MainActor (_ exports: ExportSet, _ capture: Capture, _ onFailure: @escaping @MainActor (ExportSet) -> Void) -> Void
+
 enum ImageExport {
     static let format = ImageFormat.png
     private static let queue = DispatchQueue(label: "capture.export", qos: .userInitiated)
 
-    static func perform(_ exports: ExportSet, for capture: Capture) {
-        if exports.contains(.save) { save(capture) }
-        if exports.contains(.copy) { copy(capture) }
+    static let perform: Exporter = { exports, capture, onFailure in
+        if exports.contains(.save) { save(capture, onFailure: onFailure) }
+        if exports.contains(.copy) { copy(capture, onFailure: onFailure) }
     }
 
-    static func copy(_ capture: Capture) {
+    private static func copy(_ capture: Capture, onFailure: @escaping @MainActor (ExportSet) -> Void) {
         let image = capture.image, scale = capture.scale
         queue.async {
-            guard let data = encode(image, scale: scale) else { return }
+            guard let data = encode(image, scale: scale) else {
+                report(.copy, to: onFailure)
+                return
+            }
             DispatchQueue.main.async {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
@@ -40,19 +45,29 @@ enum ImageExport {
         }
     }
 
-    static func save(_ capture: Capture) {
+    private static func save(_ capture: Capture, onFailure: @escaping @MainActor (ExportSet) -> Void) {
         let image = capture.image, scale = capture.scale
         let name = fileName(for: capture.date)
         queue.async {
-            guard let data = encode(image, scale: scale) else { return }
+            guard let data = encode(image, scale: scale) else {
+                report(.save, to: onFailure)
+                return
+            }
             let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
             let url = uniqueURL(in: desktop, name: name)
             do {
                 try data.write(to: url, options: .withoutOverwriting)
             } catch {
                 Logger.capture.error("Saving \(url.path) failed: \(error.localizedDescription)")
-                DispatchQueue.main.async { NSSound.beep() }
+                report(.save, to: onFailure)
             }
+        }
+    }
+
+    private static func report(_ failed: ExportSet, to onFailure: @escaping @MainActor (ExportSet) -> Void) {
+        DispatchQueue.main.async {
+            NSSound.beep()
+            onFailure(failed)
         }
     }
 

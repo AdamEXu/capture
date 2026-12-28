@@ -19,6 +19,14 @@ enum PreviewAction: String, CaseIterable, Sendable {
         }
     }
 
+    var exports: ExportSet {
+        switch self {
+        case .save: .save
+        case .copy: .copy
+        case .discard: []
+        }
+    }
+
     var symbolPointSize: CGFloat {
         switch self {
         case .save, .discard: 14
