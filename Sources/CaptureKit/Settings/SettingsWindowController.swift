@@ -63,6 +63,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func jump(toCompact compact: Bool) {
         guard let window, let content else { return }
+        transition += 1
+        content.cornerCard.alphaValue = 1
         content.cornerCard.isHidden = compact
         window.setFrame(frame(of: window, compact: compact), display: true)
     }
