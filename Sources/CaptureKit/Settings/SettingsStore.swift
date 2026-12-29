@@ -7,6 +7,7 @@ final class SettingsStore {
     private static let closeAfterExportKey = "previewCloseAfterExport"
     private static let hideAfterKey = "previewHideAfter"
     private static let timeoutActionKey = "previewTimeoutAction"
+    private static let customActionsKey = "customActions"
     private static let noAction = "none"
 
     private let defaults: UserDefaults
@@ -22,6 +23,7 @@ final class SettingsStore {
         let old = settings
         var new = settings
         change(&new)
+        new.dropMissingActions()
         guard new != old else { return }
         settings = new
         write(new, replacing: old)
@@ -38,29 +40,32 @@ final class SettingsStore {
 
     private func write(_ new: CaptureSettings, replacing old: CaptureSettings) {
         for corner in PreviewCorner.allCases where new.corners[corner] != old.corners[corner] {
-            defaults.set(new.corners[corner]?.rawValue ?? Self.noAction, forKey: Self.key(for: corner))
+            defaults.set(new.corners[corner]?.storedValue ?? Self.noAction, forKey: Self.key(for: corner))
         }
         if new.closesAfterExport != old.closesAfterExport { defaults.set(new.closesAfterExport, forKey: Self.closeAfterExportKey) }
         if new.hideDelay != old.hideDelay { defaults.set(new.hideDelay.storedValue, forKey: Self.hideAfterKey) }
-        if new.timeoutAction != old.timeoutAction { defaults.set(new.timeoutAction.rawValue, forKey: Self.timeoutActionKey) }
+        if new.timeoutAction != old.timeoutAction { defaults.set(new.timeoutAction.storedValue, forKey: Self.timeoutActionKey) }
+        if new.customActions != old.customActions { defaults.set(new.customActions.map(\.stored), forKey: Self.customActionsKey) }
     }
 
     private static func read(_ defaults: UserDefaults) -> CaptureSettings {
         var settings = CaptureSettings()
         for corner in PreviewCorner.allCases {
             guard let stored = defaults.object(forKey: key(for: corner)) as? String else { continue }
-            if stored == noAction {
-                settings.corners[corner] = nil
-            } else if let action = PreviewAction(rawValue: stored) {
-                settings.corners[corner] = action
-            }
+            settings.corners[corner] = stored == noAction ? nil : ActionID(storedValue: stored)
         }
         if let closes = defaults.object(forKey: closeAfterExportKey) as? Bool { settings.closesAfterExport = closes }
         settings.hideDelay = HideDelay(storedValue: defaults.object(forKey: hideAfterKey) as? Int)
-        if let stored = defaults.object(forKey: timeoutActionKey) as? String, let action = TimeoutAction(rawValue: stored) {
-            settings.timeoutAction = action
-        }
+        if let stored = defaults.object(forKey: timeoutActionKey) as? String { settings.timeoutAction = ActionID(storedValue: stored) }
+        if let stored = defaults.object(forKey: customActionsKey) as? [Any] { settings.customActions = customActions(from: stored) }
+        settings.dropMissingActions()
         return settings
+    }
+
+    private static func customActions(from stored: [Any]) -> [CustomAction] {
+        var taken: Set = ["", noAction]
+        taken.formUnion(PreviewAction.builtIn.map(\.id.storedValue))
+        return stored.compactMap(CustomAction.init(stored:)).filter { taken.insert($0.id).inserted }
     }
 
     private static func key(for corner: PreviewCorner) -> String {
@@ -70,6 +75,21 @@ final class SettingsStore {
         case .bottomLeft: "previewCornerBottomLeft"
         case .bottomRight: "previewCornerBottomRight"
         }
+    }
+}
+
+private extension CustomAction {
+    init?(stored: Any) {
+        guard let fields = stored as? [String: Any], let id = fields["id"] as? String else { return nil }
+        self.init(
+            id: id, name: fields["name"] as? String ?? "", symbolName: fields["symbol"] as? String ?? Self.fallbackSymbolName,
+            saves: fields["save"] as? Bool ?? false, copies: fields["copy"] as? Bool ?? false,
+            discards: fields["discard"] as? Bool ?? false
+        )
+    }
+
+    var stored: [String: Any] {
+        ["id": id, "name": name, "symbol": symbolName, "save": saves, "copy": copies, "discard": discards]
     }
 }
 

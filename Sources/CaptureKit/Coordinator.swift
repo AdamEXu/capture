@@ -117,7 +117,7 @@ final class Coordinator {
         result?.resolveForReplacement()
         let settings = store.settings
         if settings.hideDelay == .immediately {
-            exportWithoutPreview(settings.timeoutAction.exports, capture)
+            exportWithoutPreview(settings.resolvedTimeoutAction.exports, capture)
             return
         }
         result = openPreview(of: capture)

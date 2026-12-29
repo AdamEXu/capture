@@ -50,15 +50,27 @@ struct CaptureSettingsTests {
         #expect(HideDelay.never.title == "Never")
     }
 
-    @Test func timeoutExports() {
-        #expect(TimeoutAction.save.exports == [.save])
-        #expect(TimeoutAction.copy.exports == [.copy])
-        #expect(TimeoutAction.saveAndCopy.exports == [.save, .copy])
-        #expect(TimeoutAction.discard.exports == [])
+    @Test func menuOrder() {
+        var settings = CaptureSettings()
+        #expect(settings.actionGroups.map { $0.map(\.title) } == [["Save", "Copy", "Discard"], ["Save and Copy"]])
+        settings.customActions = [CustomAction(name: "B"), CustomAction(name: "A"), CustomAction(name: "")]
+        #expect(settings.actionGroups.map { $0.map(\.title) } == [["Save", "Copy", "Discard"], ["B", "A", ""]])
+        settings.customActions = []
+        #expect(settings.actionGroups.map { $0.map(\.title) } == [["Save", "Copy", "Discard"]])
     }
 
-    @Test func menuOrder() {
-        #expect(PreviewAction.allCases.map(\.title) == ["Save", "Copy", "Discard"])
-        #expect(TimeoutAction.allCases.map(\.title) == ["Save", "Copy", "Save and Copy", "Discard"])
+    @Test func customActionsCarryTheirSteps() {
+        let seeded = PreviewAction(.saveAndCopy)
+        #expect(seeded.exports == [.save, .copy] && !seeded.discards)
+        #expect(seeded.symbolName == "square.and.arrow.down.on.square")
+        let empty = PreviewAction(CustomAction(name: ""))
+        #expect(empty.exports.isEmpty && !empty.discards)
+        #expect(PreviewAction(CustomAction(name: "", discards: true)).discards)
+    }
+
+    @Test @MainActor func anUnknownSymbolStillGivesAnIcon() {
+        for symbolName in ["", "no.such.symbol"] {
+            #expect(PreviewAction(CustomAction(name: "", symbolName: symbolName)).image != nil)
+        }
     }
 }

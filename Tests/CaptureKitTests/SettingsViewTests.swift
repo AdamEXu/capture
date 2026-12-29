@@ -14,10 +14,31 @@ struct SettingsViewTests {
             "Immediately", "-", "5 seconds", "10 seconds", "15 seconds", "20 seconds", "30 seconds", "45 seconds",
             "1 minute", "2 minutes", "5 minutes", "-", "Never",
         ])
-        #expect(titles(view.timingCard.actionPopUp) == ["Save", "Copy", "Save and Copy", "Discard"])
-        let corners = view.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<PreviewAction?> }
+        #expect(titles(view.timingCard.actionPopUp) == ["Save", "Copy", "Discard", "-", "Save and Copy"])
+        let corners = view.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<ActionID?> }
         #expect(corners.count == 4)
-        #expect(corners.allSatisfy { titles($0) == ["Save", "Copy", "Discard", "-", "None"] })
+        #expect(corners.allSatisfy { titles($0) == ["Save", "Copy", "Discard", "-", "Save and Copy", "-", "None"] })
+    }
+
+    @Test func menusFollowEditedActions() throws {
+        var settings = CaptureSettings()
+        settings.corners.topLeft = CustomAction.saveAndCopy.actionID
+        settings.timeoutAction = CustomAction.saveAndCopy.actionID
+        let view = SettingsView(settings: settings) { _ in }
+        let corner = try #require(view.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<ActionID?> }
+            .first { $0.accessibilityLabel() == "Top left corner" })
+        settings.customActions[0].name = "Both"
+        settings.customActions.append(CustomAction(name: "Both"))
+        view.show(settings)
+        #expect(titles(view.timingCard.actionPopUp) == ["Save", "Copy", "Discard", "-", "Both", "Both"])
+        #expect(titles(corner) == ["Save", "Copy", "Discard", "-", "Both", "Both", "-", "None"])
+        #expect(corner.indexOfSelectedItem == 4 && view.timingCard.actionPopUp.indexOfSelectedItem == 4)
+
+        settings.customActions = []
+        settings.dropMissingActions()
+        view.show(settings)
+        #expect(titles(corner) == ["Save", "Copy", "Discard", "-", "None"] && corner.titleOfSelectedItem == "None")
+        #expect(view.timingCard.actionPopUp.titleOfSelectedItem == "Save")
     }
 
     @Test func theCloseSwitchShowsAndChangesTheSetting() {

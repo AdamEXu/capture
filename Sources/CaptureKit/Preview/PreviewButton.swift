@@ -4,7 +4,13 @@ import AppKit
 final class PreviewButton: NSGlassEffectView {
     private static let confirmationDuration: TimeInterval = 1.2
 
-    let action: PreviewAction
+    var action: PreviewAction {
+        didSet {
+            guard action != oldValue else { return }
+            describe()
+            if action.symbolName != oldValue.symbolName, confirmation?.isValid != true { showIcon() }
+        }
+    }
     private let control: CircleControl
     private let iconScale: CGFloat
     private var confirmation: Timer?
@@ -31,15 +37,14 @@ final class PreviewButton: NSGlassEffectView {
 
     func enable(canPress: @escaping () -> Bool, onPress: @escaping () -> Void) {
         control.cell?.setAccessibilityElement(true)
-        control.cell?.setAccessibilityLabel(action.title)
         control.refusesFirstResponder = false
-        control.toolTip = action.toolTip
         control.canPress = canPress
         control.onPress = onPress
+        describe()
     }
 
     func showConfirmation() {
-        setSymbol("checkmark", pointSize: 14)
+        setImage(NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil), pointSize: 14)
         confirmation?.invalidate()
         let timer = Timer(timeInterval: Self.confirmationDuration, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.showIcon() }
@@ -54,13 +59,19 @@ final class PreviewButton: NSGlassEffectView {
         showIcon()
     }
 
-    private func showIcon() {
-        setSymbol(action.symbolName, pointSize: action.symbolPointSize)
+    private func describe() {
+        guard control.onPress != nil else { return }
+        control.cell?.setAccessibilityLabel(action.title)
+        control.toolTip = action.toolTip
     }
 
-    private func setSymbol(_ name: String, pointSize: CGFloat) {
+    private func showIcon() {
+        setImage(action.image, pointSize: action.symbolPointSize)
+    }
+
+    private func setImage(_ image: NSImage?, pointSize: CGFloat) {
         let configuration = NSImage.SymbolConfiguration(pointSize: pointSize * iconScale, weight: .medium)
-        control.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        control.image = image?.withSymbolConfiguration(configuration)
         control.layer?.add(CATransition(), forKey: nil)
     }
 }

@@ -101,15 +101,15 @@ final class PreviewPanelTests {
         #expect(log.exports == [.save, .save])
     }
 
-    @Test(arguments: [PreviewAction.save, .copy])
-    func aFinishedExportClosesThePreviewAfterTheCheckmark(action: PreviewAction) throws {
+    @Test(arguments: [ActionID.save, .copy, CustomAction.saveAndCopy.actionID])
+    func aFinishedExportClosesThePreviewAfterTheCheckmark(action: ActionID) throws {
         let panel = try makePanel()
         panel.perform(action)
         log.finish?(nil)
         #expect(log.closes == 0)
         panel.confirmationEnded()
         #expect(log.closes == 1)
-        #expect(log.exports == [action.exports])
+        #expect(log.exports == [try #require(store.settings.action(action)).exports])
     }
 
     @Test func theCheckmarkTimerClosesThePreview() async throws {
@@ -201,7 +201,7 @@ final class PreviewPanelTests {
     }
 
     @Test func timeoutActionRunsOnlyWhenNothingWasDone() throws {
-        store.update { $0.timeoutAction = .saveAndCopy }
+        store.update { $0.timeoutAction = CustomAction.saveAndCopy.actionID }
         try makePanel().timeRanOut()
         #expect(log.written == [[.save, .copy]])
 
@@ -274,7 +274,7 @@ final class PreviewPanelTests {
     @Test func assistiveAppsCanReachEveryAction() throws {
         let panel = try makePanel()
         let actions = panel.view.thumbnail.cell?.accessibilityCustomActions()
-        #expect(actions?.map(\.name) == ["Save", "Copy", "Discard"])
+        #expect(actions?.map(\.name) == ["Save", "Copy", "Discard", "Save and Copy"])
         #expect(actions?.first?.handler?() == true)
         #expect(log.exports == [.save])
 
@@ -297,8 +297,162 @@ final class PreviewPanelTests {
     @Test func contextMenuAlwaysListsEveryAction() throws {
         store.update { $0.corners = CornerActions(topLeft: nil, topRight: nil, bottomLeft: nil, bottomRight: nil) }
         let menu = try makePanel().makeMenu()
-        #expect(menu.items.map(\.title) == ["Save", "Copy", "Discard", "", "Settings…"])
-        #expect(menu.items[3].isSeparatorItem)
+        #expect(menu.items.map(\.title) == ["Save", "Copy", "Discard", "", "Save and Copy", "", "Settings…"])
+        #expect(menu.items[3].isSeparatorItem && menu.items[5].isSeparatorItem)
         #expect(menu.items.allSatisfy { $0.isSeparatorItem || ($0.image != nil && $0.isEnabled) })
+    }
+
+    private func add(saves: Bool = false, copies: Bool = false, discards: Bool = false) -> ActionID {
+        let action = CustomAction(name: "Mine", symbolName: "star", saves: saves, copies: copies, discards: discards)
+        store.update { $0.customActions.append(action) }
+        return action.actionID
+    }
+
+    @Test func aChainRunAgainAfterAFailedCopyDoesNotSaveTwice() throws {
+        let panel = try makePanel()
+        let id = CustomAction.saveAndCopy.actionID
+        panel.perform(id)
+        log.finish?(.init(copy: "Refused"))
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        panel.perform(id)
+        log.finish?(nil)
+        panel.confirmationEnded()
+        #expect(log.exports == [[.save, .copy], .copy] && log.closes == 1)
+    }
+
+    @Test func aChainRunAgainAfterAFailedSaveSavesAgain() throws {
+        let panel = try makePanel()
+        panel.perform(CustomAction.saveAndCopy.actionID)
+        log.finish?(.init(save: "Disk full"))
+        panel.perform(CustomAction.saveAndCopy.actionID)
+        #expect(log.exports == [[.save, .copy], [.save, .copy]] && log.closes == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func aChainWithDiscardClosesAsSoonAsItsExportsWork(closesAfterExport: Bool) throws {
+        let id = add(saves: true, discards: true)
+        let panel = try makePanel()
+        panel.perform(id)
+        store.update { $0.closesAfterExport = closesAfterExport }
+        #expect(log.closes == 0)
+        log.finish?(nil)
+        #expect(log.exports == [.save] && log.closes == 1)
+    }
+
+    @Test func saveAndDiscardKeepsThePreviewWhenTheSaveFails() throws {
+        let id = add(saves: true, discards: true)
+        let panel = try makePanel()
+        store.update { $0.hideDelay = .seconds(5) }
+        panel.perform(id)
+        log.finish?(.init(save: "Disk full"))
+        panel.confirmationEnded()
+        #expect(log.closes == 0 && !panel.disposition.isHandled && panel.clock.fireTime == nil)
+        panel.perform(id)
+        log.finish?(nil)
+        #expect(log.exports == [.save, .save] && log.closes == 1)
+    }
+
+    @Test func aChainWithDiscardWaitsForAnEarlierSaveStillRunning() throws {
+        let id = add(saves: true, discards: true)
+        for failure in [nil, ExportFailure(save: "Disk full")] {
+            log.exports = []
+            log.closes = 0
+            let panel = try makePanel()
+            panel.perform(.save)
+            panel.perform(id)
+            #expect(log.exports == [.save] && log.closes == 0)
+            log.finish?(failure)
+            #expect(log.closes == (failure == nil ? 1 : 0))
+        }
+    }
+
+    @Test func aChainWithDiscardClosesAtOnceWhenAlreadySaved() throws {
+        store.update { $0.closesAfterExport = false }
+        let id = add(saves: true, discards: true)
+        let panel = try makePanel()
+        panel.perform(.save)
+        log.finish?(nil)
+        panel.perform(id)
+        #expect(log.exports == [.save] && log.closes == 1)
+    }
+
+    @Test func aLaterCopyDoesNotCallOffAPendingDiscard() throws {
+        let id = add(saves: true, discards: true)
+        let panel = try makePanel()
+        panel.perform(id)
+        let finishSave = log.finish
+        panel.perform(.copy)
+        log.finish?(nil)
+        #expect(log.closes == 0)
+        finishSave?(nil)
+        #expect(log.closes == 1)
+    }
+
+    @Test func actionsWithoutExportsDiscardOrDoNothing() throws {
+        let nothing = add(), discard = add(discards: true)
+        let panel = try makePanel()
+        panel.perform(nothing)
+        panel.confirmationEnded()
+        #expect(log.closes == 0)
+        panel.perform(discard)
+        #expect(log.closes == 1 && log.exports.isEmpty)
+    }
+
+    @Test func theContextMenuRunsCustomActions() throws {
+        let panel = try makePanel()
+        let menu = panel.makeMenu()
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Save and Copy"))
+        #expect(log.exports == [[.save, .copy]])
+        _ = panel
+    }
+
+    @Test func editsReachAnOpenPreview() throws {
+        let id = add(copies: true)
+        store.update { $0.corners.topRight = id }
+        let panel = try makePanel()
+        try hover(panel)
+        let button = try #require(panel.view.subviews.compactMap { $0 as? PreviewButton }.first { $0.action.id == id })
+        store.update {
+            $0.customActions[1].name = "Renamed"
+            $0.customActions[1].symbolName = "scissors"
+            $0.customActions[1].saves = true
+        }
+        let shown = panel.view.subviews.compactMap { $0 as? PreviewButton }
+        #expect(shown.count == 4 && shown.contains { $0 === button })
+        let control = try #require(button.contentView as? NSButton)
+        #expect(control.cell?.accessibilityLabel() == "Renamed" && control.toolTip == "Renamed")
+        #expect(button.action.symbolName == "scissors")
+        #expect(panel.view.thumbnail.cell?.accessibilityCustomActions()?.last?.name == "Renamed")
+        #expect(panel.makeMenu().items.map(\.title).contains("Renamed"))
+        panel.perform(id)
+        #expect(log.exports == [[.save, .copy]])
+    }
+
+    @Test func deletingAnActionRemovesItFromAnOpenPreview() throws {
+        let id = add(copies: true)
+        store.update {
+            $0.corners.topRight = id
+            $0.timeoutAction = id
+        }
+        let panel = try makePanel()
+        try hover(panel)
+        store.update { $0.customActions.removeAll { $0.actionID == id } }
+        #expect(panel.view.targetButtons.map(\.corner) == [.topLeft, .bottomLeft, .bottomRight])
+        panel.perform(id)
+        #expect(log.exports.isEmpty)
+        panel.timeRanOut()
+        #expect(log.exports == [.save])
+    }
+
+    @Test func aNewActionCanBePutOnACornerInTheSameChange() throws {
+        let panel = try makePanel()
+        try hover(panel)
+        let action = CustomAction(name: "New", copies: true)
+        store.update {
+            $0.customActions.append(action)
+            $0.corners.topRight = action.actionID
+        }
+        #expect(panel.view.subviews.contains { ($0 as? PreviewButton)?.action.id == action.actionID })
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 final class PreviewPanel: NSObject {
-    private enum Closing { case confirming, due }
+    private enum Closing { case confirming, due, discarding }
 
     private static let confirmationTime: TimeInterval = 0.8
 
@@ -53,7 +53,7 @@ final class PreviewPanel: NSObject {
         view = PreviewView(
             image: capture.image,
             imageSize: PreviewLayout.thumbnailSize(pixelWidth: capture.image.width, pixelHeight: capture.image.height, scale: capture.scale),
-            metrics: .standard, corners: settings.corners, mode: .panel
+            metrics: .standard, settings: settings, mode: .panel
         )
         panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
@@ -126,24 +126,27 @@ final class PreviewPanel: NSObject {
         pointerMoved()
     }
 
-    func perform(_ action: PreviewAction) {
-        guard !closed else { return }
-        switch action {
-        case .save:
-            if !disposition.saved { exportNow(.save) }
-        case .copy:
-            exportNow(.copy)
-        case .discard:
-            close()
+    func perform(_ id: ActionID) {
+        guard !closed, let action = settings.action(id) else { return }
+        guard !action.exports.isEmpty else {
+            if action.discards { close() }
             return
         }
-        if settings.closesAfterExport { closeAfterConfirming(action) }
-        view.showConfirmation(for: action)
+        let exports = disposition.exports(for: action)
+        if !exports.isEmpty { exportNow(exports) }
+        if action.discards {
+            closing = .discarding
+            closeTimer?.invalidate()
+        } else if settings.closesAfterExport {
+            closeAfterConfirming(id)
+        }
+        view.showConfirmation(for: id)
         panel.releaseKey()
+        closeIfDone()
     }
 
     func confirmationEnded() {
-        guard closing != nil else { return }
+        guard closing == .confirming else { return }
         closing = .due
         closeIfDone()
     }
@@ -175,8 +178,8 @@ final class PreviewPanel: NSObject {
         if failed.isEmpty {
             closeIfDone()
         } else {
-            for action in PreviewAction.allCases where !failed.isDisjoint(with: action.exports) {
-                view.cancelConfirmation(for: action)
+            for action in settings.actions where !failed.isDisjoint(with: action.exports) {
+                view.cancelConfirmation(for: action.id)
             }
             cancelClosing()
         }
@@ -188,7 +191,8 @@ final class PreviewPanel: NSObject {
         if !exports.isEmpty { exportNow(exports) }
     }
 
-    private func closeAfterConfirming(_ action: PreviewAction) {
+    private func closeAfterConfirming(_ action: ActionID) {
+        guard closing != .discarding else { return }
         closing = .confirming
         if settings.corners.assigned.contains(where: { $0.action == action }) { view.setRevealed(true) }
         closeTimer?.invalidate()
@@ -200,7 +204,7 @@ final class PreviewPanel: NSObject {
     }
 
     private func closeIfDone() {
-        guard closing == .due, exportsInFlight == 0, openMenu == nil, !isDragging else { return }
+        guard closing == .due || closing == .discarding, exportsInFlight == 0, openMenu == nil, !isDragging else { return }
         close()
     }
 
@@ -212,7 +216,7 @@ final class PreviewPanel: NSObject {
     }
 
     func timeRanOut() {
-        close(exporting: disposition.exportsOnTimeout(store.settings.timeoutAction))
+        close(exporting: disposition.exportsOnTimeout(store.settings.resolvedTimeoutAction))
     }
 
     func pointerMoved() {
@@ -233,14 +237,16 @@ final class PreviewPanel: NSObject {
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for action in PreviewAction.allCases {
-            let item = NSMenuItem(title: action.title, action: #selector(performMenuItem), keyEquivalent: "")
-            item.representedObject = action
-            item.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)
-            item.target = self
-            menu.addItem(item)
+        for group in settings.actionGroups {
+            for action in group {
+                let item = NSMenuItem(title: action.title, action: #selector(performMenuItem), keyEquivalent: "")
+                item.representedObject = action.id
+                item.image = action.image
+                item.target = self
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
         }
-        menu.addItem(.separator())
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: "")
         settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settings.target = self
@@ -261,9 +267,13 @@ final class PreviewPanel: NSObject {
         view.thumbnail.dragItem = { [weak self] in self?.makeDragItem() }
         view.thumbnail.onDragBegan = { [weak self] in self?.dragBegan() }
         view.thumbnail.onDragEnded = { [weak self] in self?.dragEnded(dropped: $0) }
-        view.thumbnail.cell?.setAccessibilityCustomActions(PreviewAction.allCases.map { action in
+        offerAccessibilityActions()
+    }
+
+    private func offerAccessibilityActions() {
+        view.thumbnail.cell?.setAccessibilityCustomActions(settings.actions.map { action in
             NSAccessibilityCustomAction(name: action.title) { [weak self] in
-                self?.perform(action)
+                self?.perform(action.id)
                 return true
             }
         })
@@ -292,11 +302,15 @@ final class PreviewPanel: NSObject {
     private func settingsDidChange(to new: CaptureSettings) {
         let old = settings
         settings = new
+        if new.customActions != old.customActions {
+            view.actions = new.actions
+            offerAccessibilityActions()
+        }
         if new.corners != old.corners {
             view.corners = new.corners
             hover.park(at: pointer())
         }
-        if !new.closesAfterExport { cancelClosing() }
+        if !new.closesAfterExport, closing != .discarding { cancelClosing() }
         guard autoHides, new.hideDelay != old.hideDelay else { return }
         if new.hideDelay == .immediately, unresolved.isEmpty {
             timeRanOut()
@@ -340,7 +354,7 @@ final class PreviewPanel: NSObject {
     }
 
     @objc private func performMenuItem(_ item: NSMenuItem) {
-        if let action = item.representedObject as? PreviewAction { perform(action) }
+        if let action = item.representedObject as? ActionID { perform(action) }
     }
 
     @objc private func openSettings() {
@@ -386,7 +400,7 @@ final class PreviewPanel: NSObject {
 // changes drawing only; keyboard focus still follows real key status.
 private final class KeyPanel: NSPanel {
     var onContextClick: ((NSEvent) -> Void)?
-    var onShortcut: ((PreviewAction) -> Void)?
+    var onShortcut: ((ActionID) -> Void)?
 
     override var canBecomeKey: Bool { true }
 

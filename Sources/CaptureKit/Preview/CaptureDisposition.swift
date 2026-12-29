@@ -12,7 +12,12 @@ struct CaptureDisposition: Equatable, Sendable {
         done.subtract(exports)
     }
 
-    func exportsOnTimeout(_ action: TimeoutAction) -> ExportSet {
+    // Saving again would write a second file; copying again only refreshes the clipboard.
+    func exports(for action: PreviewAction) -> ExportSet {
+        saved ? action.exports.subtracting(.save) : action.exports
+    }
+
+    func exportsOnTimeout(_ action: PreviewAction) -> ExportSet {
         isHandled ? [] : action.exports
     }
 

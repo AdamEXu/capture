@@ -40,7 +40,7 @@ struct PreviewLayout: Equatable, Sendable {
 
     struct Button: Equatable, Sendable {
         let corner: PreviewCorner
-        let action: PreviewAction
+        let action: ActionID
         let frame: CGRect
         let onBand: Bool
     }
@@ -97,7 +97,7 @@ struct PreviewLayout: Equatable, Sendable {
         return true
     }
 
-    private static func framed(image: CGSize, metrics: PreviewMetrics, buttons: [(corner: PreviewCorner, action: PreviewAction)]) -> PreviewLayout {
+    private static func framed(image: CGSize, metrics: PreviewMetrics, buttons: [(corner: PreviewCorner, action: ActionID)]) -> PreviewLayout {
         let imageFrame = CGRect(origin: CGPoint(x: metrics.frame, y: metrics.frame), size: image)
         func position(from start: CGFloat, length: CGFloat, leading: Bool) -> CGFloat {
             if length < metrics.pairClearance { return start + ((length - metrics.button) / 2).rounded(.down) }
@@ -117,7 +117,7 @@ struct PreviewLayout: Equatable, Sendable {
         )
     }
 
-    private static func banded(image: CGSize, metrics: PreviewMetrics, buttons: [(corner: PreviewCorner, action: PreviewAction)]) -> PreviewLayout {
+    private static func banded(image: CGSize, metrics: PreviewMetrics, buttons: [(corner: PreviewCorner, action: ActionID)]) -> PreviewLayout {
         let vertical = image.height < metrics.pairClearance
         let leading = buttons.count { vertical ? $0.corner.isTop : $0.corner.isLeft }
         let trailing = buttons.count - leading

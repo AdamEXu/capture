@@ -52,6 +52,13 @@ final class PreviewView: NSView {
 
     private static let duration: TimeInterval = 0.2
 
+    var actions: [PreviewAction] {
+        didSet {
+            for item in placed {
+                if let action = action(item.button.action) { item.view.action = action }
+            }
+        }
+    }
     var corners: CornerActions {
         didSet {
             guard corners != oldValue else { return }
@@ -59,7 +66,7 @@ final class PreviewView: NSView {
             update(animated: true)
         }
     }
-    var onAction: ((PreviewAction) -> Void)?
+    var onAction: ((ActionID) -> Void)?
     var canPress: ((PreviewCorner) -> Bool)?
     var onPointer: (() -> Void)?
     var onResize: ((CGSize) -> Void)?
@@ -79,11 +86,12 @@ final class PreviewView: NSView {
     private var placed: [PlacedButton] = []
     private var transition: Transition?
 
-    init(image: CGImage, imageSize: CGSize, metrics: PreviewMetrics, corners: CornerActions, mode: Mode) {
+    init(image: CGImage, imageSize: CGSize, metrics: PreviewMetrics, settings: CaptureSettings, mode: Mode) {
         self.imageSize = imageSize
         pictureSize = PreviewLayout.pictureSize(in: imageSize, pixelWidth: image.width, pixelHeight: image.height)
         self.metrics = metrics
-        self.corners = corners
+        actions = settings.actions
+        corners = settings.corners
         self.mode = mode
         tone = ImageBrightness.tone(for: image)
         let pictureRadius = min(metrics.imageRadius, pictureSize.width / 2, pictureSize.height / 2)
@@ -127,11 +135,11 @@ final class PreviewView: NSView {
         update(animated: true)
     }
 
-    func showConfirmation(for action: PreviewAction) {
+    func showConfirmation(for action: ActionID) {
         for item in placed where item.button.action == action { item.view.showConfirmation() }
     }
 
-    func cancelConfirmation(for action: PreviewAction) {
+    func cancelConfirmation(for action: ActionID) {
         for item in placed where item.button.action == action { item.view.cancelConfirmation() }
     }
 
@@ -151,6 +159,10 @@ final class PreviewView: NSView {
     override func layout() {
         super.layout()
         place()
+    }
+
+    private func action(_ id: ActionID) -> PreviewAction? {
+        actions.first { $0.id == id }
     }
 
     private var restingLayout: PreviewLayout { PreviewLayout.resting(image: imageSize, metrics: metrics) }
@@ -193,7 +205,8 @@ final class PreviewView: NSView {
             placed[index].endAlpha = layout.buttons.contains(placed[index].button) ? 1 : 0
         }
         for button in layout.buttons where !placed.contains(where: { $0.button == button }) {
-            let view = PreviewButton(action: button.action, tone: button.onBand ? nil : tone, metrics: metrics)
+            guard let action = action(button.action) else { continue }
+            let view = PreviewButton(action: action, tone: button.onBand ? nil : tone, metrics: metrics)
             view.alphaValue = 0
             if mode == .panel {
                 view.enable(

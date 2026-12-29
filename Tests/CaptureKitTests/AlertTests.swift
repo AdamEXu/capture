@@ -147,7 +147,7 @@ final class AlertTests {
     }
 
     @Test func onlyTheFailedPartOfSaveAndCopyIsReported() throws {
-        store.update { $0.timeoutAction = .saveAndCopy }
+        store.update { $0.timeoutAction = CustomAction.saveAndCopy.actionID }
         try openPreview().timeRanOut()
         exports.finish(ExportFailure(copy: "Refused"))
         try openPreview().timeRanOut()
@@ -279,7 +279,7 @@ final class AlertTests {
     @Test func quittingWithNothingUnsavedNeverAsks() throws {
         #expect(quit())
         store.update { $0.closesAfterExport = false }
-        for action in [PreviewAction.save, .copy] {
+        for action in [ActionID.save, .copy] {
             let panel = try openPreview()
             panel.perform(action)
             exports.finish()
@@ -393,6 +393,25 @@ final class AlertTests {
         #expect(!quit())
         coordinator.captureEnded(with: nil, toClipboard: false)
         #expect(replies == [true, true])
+    }
+
+    @Test func aTimedSaveAndDiscardThatFailsComesBack() throws {
+        let action = CustomAction(name: "File away", saves: true, discards: true)
+        store.update {
+            $0.customActions.append(action)
+            $0.timeoutAction = action.actionID
+        }
+        try openPreview(at: 3).timeRanOut()
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown == [Self.saveFailed])
+        presenter.answer(.keep)
+        #expect(coordinator.previews.map { date(of: $0) } == [3])
+
+        store.update { $0.hideDelay = .immediately }
+        coordinator.deliver(makeCapture(at: 4), toClipboard: false)
+        exports.finish(Self.diskFull)
+        presenter.answer(.keep)
+        #expect(coordinator.previews.map { date(of: $0) } == [3, 4])
     }
 
     @Test func keepingAFailedSaveWhileQuittingCancelsTheQuit() throws {

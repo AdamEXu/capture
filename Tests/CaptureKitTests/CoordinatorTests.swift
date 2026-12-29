@@ -38,7 +38,7 @@ final class CoordinatorTests {
     }
 
     @Test func captureOpensAPreviewAndTheTimeoutActionRunsOnIt() throws {
-        store.update { $0.timeoutAction = .saveAndCopy }
+        store.update { $0.timeoutAction = CustomAction.saveAndCopy.actionID }
         coordinator.deliver(makeCapture(), toClipboard: false)
         #expect(log.presented.count == 1 && log.exports.isEmpty)
         try #require(coordinator.result).timeRanOut()
@@ -46,14 +46,20 @@ final class CoordinatorTests {
         #expect(coordinator.result == nil)
     }
 
-    @Test(arguments: TimeoutAction.allCases)
-    func immediatelyRunsTheActionWithoutAPreview(action: TimeoutAction) {
+    private nonisolated static let timerChoices: [(ActionID, ExportSet)] = [
+        (.save, .save), (.copy, .copy), (.discard, []), (CustomAction.saveAndCopy.actionID, [.save, .copy]),
+        (.custom("cut"), .copy), (.custom("nothing"), []),
+    ]
+
+    @Test(arguments: timerChoices)
+    func immediatelyRunsTheActionWithoutAPreview(action: ActionID, exports: ExportSet) {
         store.update {
+            $0.customActions += [CustomAction(id: "cut", name: "", copies: true, discards: true), CustomAction(id: "nothing", name: "")]
             $0.hideDelay = .immediately
             $0.timeoutAction = action
         }
         coordinator.deliver(makeCapture(), toClipboard: false)
-        #expect(log.exports.map(\.set) == [action.exports])
+        #expect(log.exports.map(\.set) == [exports])
         #expect(log.presented.isEmpty && coordinator.result == nil)
     }
 
@@ -88,7 +94,7 @@ final class CoordinatorTests {
         defer { window.close() }
         let content = try #require(window.contentView as? SettingsView)
 
-        let corner = try #require(content.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<PreviewAction?> }
+        let corner = try #require(content.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<ActionID?> }
             .first { $0.accessibilityLabel() == "Top right corner" })
         choose("Save", in: corner)
         #expect(panel.view.corners.topRight == .save)

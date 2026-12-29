@@ -97,7 +97,7 @@ struct PreviewLayoutTests {
     @Test(arguments: [PreviewMetrics.standard, PreviewMetrics(scale: 1.35)])
     func invariants(metrics: PreviewMetrics) {
         let sides: [CGFloat] = [24, 31, 39, 40, 53, 54, 75, 76, 102, 103, 140, 216]
-        let choices: [PreviewAction?] = [nil, .save, .copy, .discard]
+        let choices: [ActionID?] = [nil, .save, .copy, .discard]
         var failures: [String] = []
         for index in 0..<256 {
             let corners = CornerActions(

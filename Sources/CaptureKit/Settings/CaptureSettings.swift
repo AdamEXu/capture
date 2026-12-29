@@ -1,48 +1,5 @@
 import Foundation
 
-enum PreviewAction: String, CaseIterable, Sendable {
-    case save, copy, discard
-
-    var title: String {
-        switch self {
-        case .save: "Save"
-        case .copy: "Copy"
-        case .discard: "Discard"
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .save: "square.and.arrow.down"
-        case .copy: "doc.on.doc"
-        case .discard: "xmark"
-        }
-    }
-
-    var exports: ExportSet {
-        switch self {
-        case .save: .save
-        case .copy: .copy
-        case .discard: []
-        }
-    }
-
-    var symbolPointSize: CGFloat {
-        switch self {
-        case .save, .discard: 14
-        case .copy: 13
-        }
-    }
-
-    var toolTip: String {
-        switch self {
-        case .save: "Save to Desktop (⌘S)"
-        case .copy: "Copy (⌘C)"
-        case .discard: "Discard (Esc)"
-        }
-    }
-}
-
 enum PreviewCorner: String, CaseIterable, Sendable {
     case topLeft, topRight, bottomLeft, bottomRight
 
@@ -51,12 +8,12 @@ enum PreviewCorner: String, CaseIterable, Sendable {
 }
 
 struct CornerActions: Equatable, Sendable {
-    var topLeft: PreviewAction? = .discard
-    var topRight: PreviewAction?
-    var bottomLeft: PreviewAction? = .save
-    var bottomRight: PreviewAction? = .copy
+    var topLeft: ActionID? = .discard
+    var topRight: ActionID?
+    var bottomLeft: ActionID? = .save
+    var bottomRight: ActionID? = .copy
 
-    subscript(corner: PreviewCorner) -> PreviewAction? {
+    subscript(corner: PreviewCorner) -> ActionID? {
         get {
             switch corner {
             case .topLeft: topLeft
@@ -75,7 +32,7 @@ struct CornerActions: Equatable, Sendable {
         }
     }
 
-    var assigned: [(corner: PreviewCorner, action: PreviewAction)] {
+    var assigned: [(corner: PreviewCorner, action: ActionID)] {
         PreviewCorner.allCases.compactMap { corner in self[corner].map { (corner, $0) } }
     }
 }
@@ -120,46 +77,29 @@ enum HideDelay: Equatable, Sendable {
     }
 }
 
-struct ExportSet: OptionSet, Sendable {
-    let rawValue: Int
-    static let save = ExportSet(rawValue: 1)
-    static let copy = ExportSet(rawValue: 2)
-}
-
-enum TimeoutAction: String, CaseIterable, Sendable {
-    case save, copy, saveAndCopy, discard
-
-    var title: String {
-        switch self {
-        case .save: PreviewAction.save.title
-        case .copy: PreviewAction.copy.title
-        case .saveAndCopy: "Save and Copy"
-        case .discard: PreviewAction.discard.title
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .save: PreviewAction.save.symbolName
-        case .copy: PreviewAction.copy.symbolName
-        case .saveAndCopy: "square.and.arrow.down.on.square"
-        case .discard: PreviewAction.discard.symbolName
-        }
-    }
-
-    var exports: ExportSet {
-        switch self {
-        case .save: .save
-        case .copy: .copy
-        case .saveAndCopy: [.save, .copy]
-        case .discard: []
-        }
-    }
-}
-
 struct CaptureSettings: Equatable, Sendable {
     var corners = CornerActions()
     var closesAfterExport = true
     var hideDelay = HideDelay.default
-    var timeoutAction = TimeoutAction.save
+    var timeoutAction = ActionID.save
+    var customActions = [CustomAction.saveAndCopy]
+
+    // In menu order, with a separator between groups.
+    var actionGroups: [[PreviewAction]] {
+        [PreviewAction.builtIn, customActions.map(PreviewAction.init)].filter { !$0.isEmpty }
+    }
+
+    var actions: [PreviewAction] { actionGroups.flatMap { $0 } }
+
+    func action(_ id: ActionID) -> PreviewAction? {
+        actions.first { $0.id == id }
+    }
+
+    var resolvedTimeoutAction: PreviewAction { action(timeoutAction) ?? .save }
+
+    mutating func dropMissingActions() {
+        let known = Set(actions.map(\.id))
+        for (corner, id) in corners.assigned where !known.contains(id) { corners[corner] = nil }
+        if !known.contains(timeoutAction) { timeoutAction = .save }
+    }
 }

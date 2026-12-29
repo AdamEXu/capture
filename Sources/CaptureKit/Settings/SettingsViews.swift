@@ -12,11 +12,12 @@ final class SettingsView: NSView {
 
     init(settings: CaptureSettings, update: @escaping (@escaping (inout CaptureSettings) -> Void) -> Void) {
         cornerCard = CornerCard(
-            corners: settings.corners,
+            settings: settings,
             onChange: { corner, action in update { $0.corners[corner] = action } },
             onCloseAfterExport: { closes in update { $0.closesAfterExport = closes } }
         )
         timingCard = TimingCard(
+            settings: settings,
             onDelay: { delay in update { $0.hideDelay = delay } },
             onAction: { action in update { $0.timeoutAction = action } }
         )
@@ -59,16 +60,16 @@ final class CornerCard: SettingsCard {
 
     let closeSwitch = NSSwitch()
     private let onCloseAfterExport: (Bool) -> Void
-    private var corners: CornerActions
-    private var popUps: [PreviewCorner: ChoicePopUp<PreviewAction?>] = [:]
+    private var settings: CaptureSettings
+    private var popUps: [PreviewCorner: ChoicePopUp<ActionID?>] = [:]
     private var preview: PreviewView?
     private var previewIsDark = false
 
     init(
-        corners: CornerActions, onChange: @escaping (PreviewCorner, PreviewAction?) -> Void,
+        settings: CaptureSettings, onChange: @escaping (PreviewCorner, ActionID?) -> Void,
         onCloseAfterExport: @escaping (Bool) -> Void
     ) {
-        self.corners = corners
+        self.settings = settings
         self.onCloseAfterExport = onCloseAfterExport
         super.init(frame: .zero)
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
@@ -78,13 +79,7 @@ final class CornerCard: SettingsCard {
         let previewTop = (Self.previewHeight - layout.panelFrame.height) / 2
         for button in layout.buttons {
             let corner = button.corner
-            let popUp = ChoicePopUp<PreviewAction?>(
-                groups: [
-                    PreviewAction.allCases.map { .init(value: $0, title: $0.title, symbolName: $0.symbolName) },
-                    [.init(value: nil, title: "None")],
-                ],
-                onChange: { onChange(corner, $0) }
-            )
+            let popUp = ChoicePopUp<ActionID?>(groups: Self.choices(for: settings), onChange: { onChange(corner, $0) })
             popUp.showsImageWhenClosed = false
             popUp.setAccessibilityLabel(corner.title)
             popUps[corner] = popUp
@@ -107,10 +102,19 @@ final class CornerCard: SettingsCard {
     required init?(coder: NSCoder) { nil }
 
     func show(_ settings: CaptureSettings) {
-        corners = settings.corners
-        preview?.corners = corners
-        for (corner, popUp) in popUps { popUp.select(corners[corner]) }
+        let actionsChanged = settings.customActions != self.settings.customActions
+        self.settings = settings
+        if actionsChanged {
+            preview?.actions = settings.actions
+            popUps.values.forEach { $0.groups = Self.choices(for: settings) }
+        }
+        preview?.corners = settings.corners
+        for (corner, popUp) in popUps { popUp.select(settings.corners[corner]) }
         closeSwitch.state = settings.closesAfterExport ? .on : .off
+    }
+
+    private static func choices(for settings: CaptureSettings) -> [[ChoicePopUp<ActionID?>.Choice]] {
+        settings.actionGroups.map { $0.map { .init(value: $0.id, title: $0.title, image: $0.image) } } + [[.init(value: nil, title: "None")]]
     }
 
     @objc private func toggleClose() {
@@ -128,7 +132,7 @@ final class CornerCard: SettingsCard {
         preview?.removeFromSuperview()
         let preview = PreviewView(
             image: SamplePreviewImage.make(dark: isDark), imageSize: Self.imageSize,
-            metrics: Self.metrics, corners: corners, mode: .sample
+            metrics: Self.metrics, settings: settings, mode: .sample
         )
         preview.translatesAutoresizingMaskIntoConstraints = false
         addSubview(preview)
@@ -157,20 +161,19 @@ final class TimingCard: SettingsCard {
     private static let minimumPopUpWidth: CGFloat = 123
 
     let delayPopUp: ChoicePopUp<HideDelay>
-    let actionPopUp: ChoicePopUp<TimeoutAction>
+    let actionPopUp: ChoicePopUp<ActionID>
+    private var customActions: [CustomAction]
     let actionLabel = NSTextField(labelWithString: "")
 
-    init(onDelay: @escaping (HideDelay) -> Void, onAction: @escaping (TimeoutAction) -> Void) {
+    init(settings: CaptureSettings, onDelay: @escaping (HideDelay) -> Void, onAction: @escaping (ActionID) -> Void) {
+        customActions = settings.customActions
         delayPopUp = ChoicePopUp(
             groups: [[.immediately], HideDelay.choices.map { .seconds($0) }, [.never]].map { group in
                 group.map { .init(value: $0, title: $0.title) }
             },
             onChange: onDelay
         )
-        actionPopUp = ChoicePopUp(
-            groups: [TimeoutAction.allCases.map { .init(value: $0, title: $0.title, symbolName: $0.symbolName) }],
-            onChange: onAction
-        )
+        actionPopUp = ChoicePopUp(groups: Self.choices(for: settings), onChange: onAction)
         super.init(frame: .zero)
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         addRow(NSTextField(labelWithString: "Hide preview after"), delayPopUp, centerY: Self.rowHeight / 2)
@@ -184,7 +187,15 @@ final class TimingCard: SettingsCard {
 
     required init?(coder: NSCoder) { nil }
 
+    private static func choices(for settings: CaptureSettings) -> [[ChoicePopUp<ActionID>.Choice]] {
+        settings.actionGroups.map { $0.map { .init(value: $0.id, title: $0.title, image: $0.image) } }
+    }
+
     func show(_ settings: CaptureSettings) {
+        if settings.customActions != customActions {
+            customActions = settings.customActions
+            actionPopUp.groups = Self.choices(for: settings)
+        }
         delayPopUp.select(settings.hideDelay)
         actionPopUp.select(settings.timeoutAction)
         actionPopUp.isEnabled = settings.hideDelay != .never
@@ -247,7 +258,7 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
     struct Choice {
         let value: Value
         let title: String
-        var symbolName: String?
+        var image: NSImage?
     }
 
     // Off: the icons appear only in the open menu.
@@ -258,30 +269,40 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
         }
     }
 
-    private let choices: [Choice]
+    // Replacing the choices clears the selection, so call select afterwards.
+    var groups: [[Choice]] {
+        didSet { fillMenu() }
+    }
     private let onChange: (Value) -> Void
 
     init(groups: [[Choice]], onChange: @escaping (Value) -> Void) {
-        choices = groups.flatMap { $0 }
+        self.groups = groups
         self.onChange = onChange
         super.init(frame: .zero, pullsDown: false)
         translatesAutoresizingMaskIntoConstraints = false
+        fillMenu()
+        target = self
+        action = #selector(choose)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var choices: [Choice] { groups.flatMap { $0 } }
+
+    private func fillMenu() {
+        removeAllItems()
         var tag = 0
         for group in groups {
             if tag > 0 { menu?.addItem(.separator()) }
             for choice in group {
                 let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
                 item.tag = tag
-                item.image = choice.symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+                item.image = choice.image
                 menu?.addItem(item)
                 tag += 1
             }
         }
-        target = self
-        action = #selector(choose)
     }
-
-    required init?(coder: NSCoder) { nil }
 
     func select(_ value: Value) {
         guard let index = choices.firstIndex(where: { $0.value == value }) else { return }
