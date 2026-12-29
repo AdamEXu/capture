@@ -2,10 +2,17 @@ import AppKit
 import ScreenCaptureKit
 
 struct Capture {
-    let image: CGImage
-    let scale: CGFloat
     let screen: NSScreen
-    let date: Date
+    let source: ExportSource
+
+    var image: CGImage { source.image }
+    var scale: CGFloat { source.scale }
+    var date: Date { source.date }
+
+    init(image: CGImage, scale: CGFloat, screen: NSScreen, date: Date, app: Task<String?, Never>? = nil) {
+        self.screen = screen
+        source = ExportSource(image: image, scale: scale, date: date, app: app)
+    }
 }
 
 struct FrozenDisplay {

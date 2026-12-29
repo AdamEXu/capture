@@ -1,10 +1,5 @@
 import AppKit
 
-struct PickableWindow {
-    let id: CGWindowID
-    let frame: CGRect
-}
-
 @MainActor
 final class RegionSession: OverlayViewDelegate {
     private let date: Date
@@ -84,7 +79,7 @@ final class RegionSession: OverlayViewDelegate {
 
     func overlayDidToggleMode() {
         mode = mode == .region ? .window : .region
-        if mode == .window, windows == nil { windows = Self.pickableWindows() }
+        if mode == .window, windows == nil { windows = PickableWindow.onScreen(primaryHeight: NSScreen.screens.first?.frame.height ?? 0) }
         for panel in panels { panel.overlay.mode = mode }
         panelUnderMouse?.overlay.activeCursor.set()
     }
@@ -92,7 +87,13 @@ final class RegionSession: OverlayViewDelegate {
     func overlay(_ view: OverlayView, didSelect pixelRect: CGRect) {
         let display = view.frozen
         guard let image = Self.copy(display.image, cropping: pixelRect) else { return finish(nil) }
-        finish(Capture(image: image, scale: display.scale, screen: display.screen, date: date))
+        let origin = display.screen.frame.origin, height = CGFloat(display.image.height)
+        let region = CGRect(
+            x: origin.x + pixelRect.minX / display.scale, y: origin.y + (height - pixelRect.maxY) / display.scale,
+            width: pixelRect.width / display.scale, height: pixelRect.height / display.scale
+        )
+        let app = PickableWindow.findApp { PickableWindow.app(under: region, in: $0) }
+        finish(Capture(image: image, scale: display.scale, screen: display.screen, date: date, app: app))
     }
 
     func overlay(_ view: OverlayView, didPick window: PickableWindow) {
@@ -103,30 +104,12 @@ final class RegionSession: OverlayViewDelegate {
         onPick?()
         Task { @MainActor in
             let shot = await ScreenGrabber.window(window.id)
-            completion(shot.map { Capture(image: $0.image, scale: $0.scale, screen: screen, date: date) })
+            completion(shot.map { Capture(image: $0.image, scale: $0.scale, screen: screen, date: date, app: Task.detached { window.app }) })
         }
     }
 
     func window(at point: NSPoint) -> PickableWindow? {
         windows?.first { $0.frame.contains(point) }
-    }
-
-    // CGWindowList is ordered front to back, which SCShareableContent does not guarantee.
-    private static func pickableWindows() -> [PickableWindow] {
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]],
-              let primaryHeight = NSScreen.screens.first?.frame.height
-        else { return [] }
-        return info.compactMap { entry in
-            guard entry[kCGWindowLayer] as? Int == 0,
-                  (entry[kCGWindowAlpha] as? Double ?? 1) > 0,
-                  let id = entry[kCGWindowNumber] as? CGWindowID,
-                  let bounds = entry[kCGWindowBounds] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds),
-                  rect.width > 1, rect.height > 1
-            else { return nil }
-            let frame = CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
-            return PickableWindow(id: id, frame: frame)
-        }
     }
 
     // A plain crop would keep the whole frozen display alive for as long as the result panel is up.

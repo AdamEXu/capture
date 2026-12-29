@@ -6,6 +6,7 @@ import Testing
 final class CoordinatorTests {
     @MainActor
     private final class Log {
+        var requests: [ExportRequest] = []
         var exports: [(set: ExportSet, date: Date)] = []
         var presented: [PreviewPanel] = []
         var written: [ExportSet] { exports.map(\.set).filter { !$0.isEmpty } }
@@ -23,7 +24,10 @@ final class CoordinatorTests {
         screen = try #require(NSScreen.screens.first)
         coordinator = Coordinator(
             store: store,
-            export: { [log] exports, capture, _ in log.exports.append((exports, capture.date)) },
+            export: { [log] request, capture, _ in
+                log.requests.append(request)
+                log.exports.append((request.exports, capture.date))
+            },
             present: { [log] in log.presented.append($0) }
         )
     }
@@ -61,6 +65,29 @@ final class CoordinatorTests {
         coordinator.deliver(makeCapture(), toClipboard: false)
         #expect(log.exports.map(\.set) == [exports])
         #expect(log.presented.isEmpty && coordinator.result == nil)
+    }
+
+    @Test func eachCaptureUsesTheSavingSettingsOfItsAction() throws {
+        var own = SavingSettings()
+        own.scale = .standard
+        store.update {
+            $0.customActions[0].useDefaultSaving(false, defaults: own)
+            $0.saving.name = NameTemplate("{app}")
+        }
+        let defaults = store.settings.saving, seeded = CustomAction.saveAndCopy.actionID
+        coordinator.deliver(makeCapture(), toClipboard: true)
+        coordinator.deliver(makeCapture(), toClipboard: false)
+        try #require(coordinator.result).perform(.save)
+        try #require(coordinator.result).perform(seeded)
+        coordinator.deliver(makeCapture(), toClipboard: false)
+        store.update { $0.timeoutAction = seeded }
+        try #require(coordinator.result).timeRanOut()
+        store.update { $0.hideDelay = .immediately }
+        coordinator.deliver(makeCapture(), toClipboard: false)
+        let chain = ExportRequest(exports: [.save, .copy], saving: own)
+        #expect(log.requests == [
+            ExportRequest(exports: .copy, saving: defaults), ExportRequest(exports: .save, saving: defaults), chain, chain, chain,
+        ])
     }
 
     @Test func clipboardCaptureLeavesAnOpenPreviewAlone() {

@@ -43,6 +43,10 @@ struct CustomAction: Identifiable, Equatable, Sendable {
     var saves: Bool
     var copies: Bool
     var discards: Bool
+    var runsCommand = false
+    var command = ""
+    var usesDefaultSaving = true
+    var ownSaving: SavingSettings?
 
     init(
         id: String = UUID().uuidString, name: String, symbolName: String = fallbackSymbolName,
@@ -57,6 +61,16 @@ struct CustomAction: Identifiable, Equatable, Sendable {
     }
 
     var actionID: ActionID { .custom(id) }
+
+    func saving(defaults: SavingSettings) -> SavingSettings {
+        usesDefaultSaving ? defaults : ownSaving ?? defaults
+    }
+
+    // The action's own settings start as a copy of the defaults and survive going back to them.
+    mutating func useDefaultSaving(_ uses: Bool, defaults: SavingSettings) {
+        usesDefaultSaving = uses
+        if !uses, ownSaving == nil { ownSaving = defaults }
+    }
 }
 
 struct PreviewAction: Equatable, Sendable {

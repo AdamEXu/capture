@@ -44,6 +44,7 @@ final class SettingsStoreTests {
         #expect(defaults.object(forKey: "previewCloseAfterExport") == nil)
         #expect(defaults.object(forKey: "previewTimeoutAction") == nil)
         #expect(defaults.object(forKey: "customActions") == nil)
+        #expect(defaults.object(forKey: "saving") == nil)
     }
 
     @Test func unreadableValuesGiveDefaults() {
@@ -53,6 +54,7 @@ final class SettingsStoreTests {
         defaults.set("soon", forKey: "previewHideAfter")
         defaults.set("", forKey: "previewTimeoutAction")
         defaults.set("all of them", forKey: "customActions")
+        defaults.set(3, forKey: "saving")
         #expect(SettingsStore(defaults: defaults).settings == CaptureSettings())
     }
 
@@ -84,6 +86,52 @@ final class SettingsStoreTests {
         let reopened = SettingsStore(defaults: defaults).settings
         #expect(reopened == store.settings)
         #expect(reopened.customActions.first == cut && reopened.corners.topRight == cut.actionID)
+    }
+
+    @Test func savingSettingsPersist() {
+        let store = SettingsStore(defaults: defaults)
+        var own = SavingSettings()
+        own.location = URL(fileURLWithPath: "/Volumes/Shots & more/")
+        own.name = NameTemplate("{app}/{date} {counter}")
+        own.choose(.heic)
+        own.quality = 0.4
+        own.scale = .standard
+        store.update {
+            $0.saving.choose(.jpeg)
+            $0.saving.choose(.jpegXL)
+            $0.customActions[0].useDefaultSaving(false, defaults: own)
+            $0.customActions[0].runsCommand = true
+            $0.customActions[0].command = "cp {input} {output}"
+        }
+        let reopened = SettingsStore(defaults: defaults).settings
+        #expect(reopened == store.settings)
+        #expect(reopened.saving.type == .jpegXL && reopened.saving.fallbackType == .jpeg)
+        #expect(reopened.saving.location.path == NSHomeDirectory() + "/Desktop")
+        let id = CustomAction.saveAndCopy.actionID
+        #expect(reopened.saving(for: id) == own && reopened.saving(for: .save) == reopened.saving)
+
+        store.update { $0.customActions[0].useDefaultSaving(true, defaults: $0.saving) }
+        let back = SettingsStore(defaults: defaults).settings
+        #expect(back.saving(for: id) == back.saving && back.customActions[0].ownSaving == own)
+    }
+
+    @Test func damagedSavingSettingsFallBackFieldByField() {
+        defaults.set(
+            ["location": "Pictures", "name": 4, "type": "bmp", "quality": 7, "scale": "standard", "extra": true] as [String: Any], forKey: "saving"
+        )
+        defaults.set([["id": "a", "usesDefaultSaving": false, "command": 5], ["id": "b", "usesDefaultSaving": false, "saving": "x"]], forKey: "customActions")
+        let settings = SettingsStore(defaults: defaults).settings
+        var expected = SavingSettings()
+        expected.scale = .standard
+        #expect(settings.saving == expected)
+        #expect(settings.customActions[0] == CustomAction(id: "a", name: ""))
+        #expect(settings.saving(for: .custom("b")) == SavingSettings())
+    }
+
+    @Test func untouchedActionsAreStoredAsBefore() throws {
+        SettingsStore(defaults: defaults).update { $0.customActions[0].name = "Both" }
+        let stored = try #require(defaults.array(forKey: "customActions")?.first as? [String: Any])
+        #expect(Set(stored.keys) == ["id", "name", "symbol", "save", "copy", "discard"])
     }
 
     @Test func deletingAnActionClearsItsUsesAndItStaysDeleted() {

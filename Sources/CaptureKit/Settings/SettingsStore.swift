@@ -8,6 +8,7 @@ final class SettingsStore {
     private static let hideAfterKey = "previewHideAfter"
     private static let timeoutActionKey = "previewTimeoutAction"
     private static let customActionsKey = "customActions"
+    private static let savingKey = "saving"
     private static let noAction = "none"
 
     private let defaults: UserDefaults
@@ -46,6 +47,7 @@ final class SettingsStore {
         if new.hideDelay != old.hideDelay { defaults.set(new.hideDelay.storedValue, forKey: Self.hideAfterKey) }
         if new.timeoutAction != old.timeoutAction { defaults.set(new.timeoutAction.storedValue, forKey: Self.timeoutActionKey) }
         if new.customActions != old.customActions { defaults.set(new.customActions.map(\.stored), forKey: Self.customActionsKey) }
+        if new.saving != old.saving { defaults.set(new.saving.stored, forKey: Self.savingKey) }
     }
 
     private static func read(_ defaults: UserDefaults) -> CaptureSettings {
@@ -58,6 +60,7 @@ final class SettingsStore {
         settings.hideDelay = HideDelay(storedValue: defaults.object(forKey: hideAfterKey) as? Int)
         if let stored = defaults.object(forKey: timeoutActionKey) as? String { settings.timeoutAction = ActionID(storedValue: stored) }
         if let stored = defaults.object(forKey: customActionsKey) as? [Any] { settings.customActions = customActions(from: stored) }
+        settings.saving = SavingSettings(stored: defaults.object(forKey: savingKey))
         settings.dropMissingActions()
         return settings
     }
@@ -86,10 +89,19 @@ private extension CustomAction {
             saves: fields["save"] as? Bool ?? false, copies: fields["copy"] as? Bool ?? false,
             discards: fields["discard"] as? Bool ?? false
         )
+        runsCommand = fields["runsCommand"] as? Bool ?? false
+        command = fields["command"] as? String ?? ""
+        ownSaving = fields["saving"].map(SavingSettings.init(stored:))
+        usesDefaultSaving = ownSaving == nil || fields["usesDefaultSaving"] as? Bool ?? true
     }
 
     var stored: [String: Any] {
-        ["id": id, "name": name, "symbol": symbolName, "save": saves, "copy": copies, "discard": discards]
+        var fields: [String: Any] = ["id": id, "name": name, "symbol": symbolName, "save": saves, "copy": copies, "discard": discards]
+        if runsCommand { fields["runsCommand"] = true }
+        if !command.isEmpty { fields["command"] = command }
+        if !usesDefaultSaving { fields["usesDefaultSaving"] = false }
+        if let ownSaving { fields["saving"] = ownSaving.stored }
+        return fields
     }
 }
 

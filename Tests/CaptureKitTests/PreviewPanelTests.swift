@@ -35,8 +35,8 @@ final class PreviewPanelTests {
         let image = try #require(context.makeImage())
         let panel = PreviewPanel(
             capture: Capture(image: image, scale: 2, screen: screen, date: Date()), store: store,
-            export: { [log] exports, _, onFinish in
-                log.exports.append(exports)
+            export: { [log] request, _, onFinish in
+                log.exports.append(request.exports)
                 log.finish = onFinish
             },
             onClose: { [log] _ in log.closes += 1 }

@@ -72,7 +72,7 @@ final class Coordinator {
         let screens = region ? NSScreen.screens : NSScreen.underCursor.map { [$0] } ?? []
         guard !screens.isEmpty else { return }
         let id = captureBegan()
-        ImageExport.purgeDragFiles(olderThan: 600)
+        TemporaryFiles.purge(olderThan: 600)
         let date = Date()
         let generation = generation
         Task { @MainActor in
@@ -88,7 +88,9 @@ final class Coordinator {
                 }
                 beginSelecting(in: session)
             } else {
-                captureEnded(id, with: Capture(image: first.image, scale: first.scale, screen: first.screen, date: date), toClipboard: toClipboard)
+                let frame = first.screen.frame, frontmost = NSWorkspace.shared.frontmostApplication?.localizedName
+                let app = PickableWindow.findApp { PickableWindow.app(filling: frame, frontmost: frontmost, in: $0) }
+                captureEnded(id, with: Capture(image: first.image, scale: first.scale, screen: first.screen, date: date, app: app), toClipboard: toClipboard)
             }
             let elapsed = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
             Logger.capture.info("\(region ? "overlay" : "screen capture", privacy: .public) ready \(elapsed, format: .fixed(precision: 1), privacy: .public) ms after trigger")
@@ -122,14 +124,15 @@ final class Coordinator {
     }
 
     func deliver(_ capture: Capture, toClipboard: Bool) {
+        let settings = store.settings
         if toClipboard {
-            exportWithoutPreview(.copy, capture)
+            exportWithoutPreview(ExportRequest(exports: .copy, saving: settings.saving), capture)
             return
         }
         result?.resolveForReplacement()
-        let settings = store.settings
         if settings.hideDelay == .immediately {
-            exportWithoutPreview(settings.resolvedTimeoutAction.exports, capture)
+            let action = settings.resolvedTimeoutAction
+            exportWithoutPreview(ExportRequest(exports: action.exports, saving: settings.saving(for: action.id)), capture)
             return
         }
         result = openPreview(of: capture)
@@ -197,20 +200,20 @@ final class Coordinator {
         reply(quits)
     }
 
-    private func runExport(_ exports: ExportSet, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) {
+    private func runExport(_ request: ExportRequest, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) {
         exportsInFlight += 1
-        export(exports, capture) { failure in
+        export(request, capture) { failure in
             self.exportsInFlight -= 1
             onFinish(failure)
             self.continueQuit()
         }
     }
 
-    private func exportWithoutPreview(_ exports: ExportSet, _ capture: Capture) {
-        runExport(exports, capture) { failure in
+    private func exportWithoutPreview(_ request: ExportRequest, _ capture: Capture) {
+        runExport(request, capture) { failure in
             guard let failure else { return }
             var disposition = CaptureDisposition()
-            disposition.ended(exports, failed: failure.exports)
+            disposition.ended(request, failed: failure.exports)
             self.reportLoss(of: capture, disposition, failure)
         }
     }

@@ -5,6 +5,8 @@ final class PreviewPanel: NSObject {
     private enum Closing { case confirming, due, discarding }
 
     private static let confirmationTime: TimeInterval = 0.8
+    // Slower types get this long before the drag carries a PNG instead.
+    private static let dragWait: TimeInterval = 0.5
 
     let capture: Capture
     let view: PreviewView
@@ -31,7 +33,7 @@ final class PreviewPanel: NSObject {
     private var openMenu: NSMenu?
     private var isDragging = false
     private var closed = false
-    private var dragFile: PendingFile?
+    private var dragFile: (saving: SavingSettings, file: PendingFile)?
 
     init(
         capture: Capture, store: SettingsStore,
@@ -104,11 +106,11 @@ final class PreviewPanel: NSObject {
     }
 
     func resolveForReplacement() {
-        close(exporting: disposition.exportsOnReplacement)
+        close(exporting: ExportRequest(exports: disposition.exportsOnReplacement, saving: store.settings.saving))
     }
 
     func saveBeforeQuit() {
-        close(exporting: .save)
+        close(exporting: ExportRequest(exports: .save, saving: store.settings.saving))
     }
 
     func holdForAlert(_ held: Bool) {
@@ -131,8 +133,8 @@ final class PreviewPanel: NSObject {
             if action.discards { close() }
             return
         }
-        let exports = disposition.exports(for: action)
-        if !exports.isEmpty { exportNow(exports) }
+        let request = disposition.request(for: action, saving: settings.saving(for: id))
+        if !request.exports.isEmpty { exportNow(request) }
         if action.discards {
             closing = .discarding
             closeTimer?.invalidate()
@@ -150,19 +152,19 @@ final class PreviewPanel: NSObject {
         closeIfDone()
     }
 
-    private func exportNow(_ exports: ExportSet) {
-        disposition.began(exports)
+    private func exportNow(_ request: ExportRequest) {
+        disposition.began(request)
         exportsInFlight += 1
-        export(exports, capture) { self.exportEnded(exports, failure: $0) }
+        export(request, capture) { self.exportEnded(request, failure: $0) }
     }
 
-    private func exportEnded(_ exports: ExportSet, failure: ExportFailure?) {
+    private func exportEnded(_ request: ExportRequest, failure: ExportFailure?) {
         exportsInFlight -= 1
         let failed = failure?.exports ?? []
-        disposition.ended(exports, failed: failed)
+        disposition.ended(request, failed: failed)
         if closed {
-            if exports.contains(.save) { losses.save = failure?.save }
-            if exports.contains(.copy) { losses.copy = failure?.copy }
+            if request.exports.contains(.save) { losses.save = failure?.save }
+            if request.exports.contains(.copy) { losses.copy = failure?.copy }
             if exportsInFlight == 0, !losses.exports.isEmpty, !wasDraggedOut { onLoss(self, losses) }
             return
         }
@@ -181,10 +183,10 @@ final class PreviewPanel: NSObject {
         }
     }
 
-    private func close(exporting exports: ExportSet) {
+    private func close(exporting request: ExportRequest) {
         guard !closed else { return }
         close()
-        if !exports.isEmpty { exportNow(exports) }
+        if !request.exports.isEmpty { exportNow(request) }
     }
 
     private func closeAfterConfirming(_ action: ActionID) {
@@ -212,7 +214,8 @@ final class PreviewPanel: NSObject {
     }
 
     func timeRanOut() {
-        close(exporting: disposition.exportsOnTimeout(store.settings.resolvedTimeoutAction))
+        let action = store.settings.resolvedTimeoutAction
+        close(exporting: ExportRequest(exports: disposition.exportsOnTimeout(action), saving: store.settings.saving(for: action.id)))
     }
 
     func pointerMoved() {
@@ -224,6 +227,7 @@ final class PreviewPanel: NSObject {
         guard hover.isHovered != wasHovered else { return }
         if hover.isHovered {
             pauseHiding(for: .hover)
+            if settings.saving.type != .png { prepareDragFile() }
         } else {
             resumeHiding(from: .hover)
         }
@@ -374,20 +378,23 @@ final class PreviewPanel: NSObject {
         }
     }
 
-    private func prepareDragFile() {
-        if dragFile == nil { dragFile = ImageExport.prepareDragFile(capture) }
+    @discardableResult
+    private func prepareDragFile() -> PendingFile {
+        let saving = settings.saving
+        if let dragFile, dragFile.saving == saving { return dragFile.file }
+        let file = ImageExport.prepareDragFile(capture, saving)
+        dragFile = (saving, file)
+        return file
     }
 
     private func makeDragItem() -> NSPasteboardItem? {
-        prepareDragFile()
-        guard let file = dragFile?.wait() else {
-            dragFile = nil
-            return nil
-        }
-        let item = NSPasteboardItem()
-        item.setString(file.url.absoluteString, forType: .fileURL)
-        item.setData(file.data, forType: .png)
-        return item
+        let isPNG = settings.saving.type == .png
+        if let file = prepareDragFile().wait(atMost: isPNG ? .infinity : Self.dragWait) { return file.pasteboardItem }
+        dragFile = nil
+        guard !isPNG else { return nil }
+        var png = settings.saving
+        png.choose(.png)
+        return ImageExport.prepareDragFile(capture, png).wait()?.pasteboardItem
     }
 }
 

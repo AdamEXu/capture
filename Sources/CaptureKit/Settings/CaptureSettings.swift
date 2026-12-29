@@ -83,6 +83,11 @@ struct CaptureSettings: Equatable, Sendable {
     var hideDelay = HideDelay.default
     var timeoutAction = ActionID.save
     var customActions = [CustomAction.saveAndCopy]
+    var saving = SavingSettings()
+
+    func saving(for id: ActionID) -> SavingSettings {
+        customActions.first { $0.actionID == id }?.saving(defaults: saving) ?? saving
+    }
 
     // In menu order, with a separator between groups.
     var actionGroups: [[PreviewAction]] {

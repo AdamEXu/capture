@@ -1,23 +1,5 @@
 import AppKit
-import ImageIO
-import UniformTypeIdentifiers
 import os
-
-enum ImageFormat {
-    case png
-
-    var fileExtension: String {
-        switch self {
-        case .png: "png"
-        }
-    }
-
-    var type: UTType {
-        switch self {
-        case .png: .png
-        }
-    }
-}
 
 struct ExportFailure: Equatable, Sendable {
     var save: String?
@@ -31,130 +13,144 @@ struct ExportFailure: Equatable, Sendable {
     }
 }
 
-typealias Exporter = @MainActor (_ exports: ExportSet, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) -> Void
+struct ExportRequest: Equatable, Sendable {
+    var exports: ExportSet
+    var saving: SavingSettings
+}
 
+typealias Exporter = @MainActor (_ request: ExportRequest, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) -> Void
+
+@MainActor
 enum ImageExport {
-    static let format = ImageFormat.png
-    private static let queue = DispatchQueue(label: "capture.export", qos: .userInitiated)
-    private static let encodingFailure = "The image couldn't be turned into a PNG file."
+    // Encodings finish out of order, and an older copy must not replace a newer one.
+    private final class CopyOrder {
+        var requested = 0
+        var copied = 0
+    }
 
-    static let perform: Exporter = { exports, capture, onFinish in
-        guard !exports.isEmpty else { return onFinish(nil) }
-        let image = capture.image, scale = capture.scale
-        let name = fileName(for: capture.date)
-        queue.async {
-            let data = encode(image, scale: scale)
-            var failure = ExportFailure()
-            if exports.contains(.save) {
-                failure.save = if let data { save(data, name: name, in: desktop) } else { encodingFailure }
-            }
-            DispatchQueue.main.async { [failure] in
-                var failure = failure
-                if exports.contains(.copy) {
-                    failure.copy = if let data { copy(data) } else { encodingFailure }
+    static let perform = exporter(to: .general)
+
+    static func exporter(
+        to pasteboard: NSPasteboard, encoder: ImageEncoder = .shared, onFailure: @escaping @MainActor () -> Void = { NSSound.beep() }
+    ) -> Exporter {
+        let order = CopyOrder()
+        return { request, capture, onFinish in
+            guard !request.exports.isEmpty else { return onFinish(nil) }
+            let source = capture.source, saving = request.saving
+            order.requested += 1
+            let number = order.requested
+            Task {
+                async let saveFailure = request.exports.contains(.save) ? save(source, saving, encoder) : nil
+                var failure = ExportFailure()
+                if request.exports.contains(.copy) {
+                    failure.copy = await copy(source, saving, encoder, to: pasteboard, order: order, number: number)
                 }
+                failure.save = await saveFailure
                 guard !failure.exports.isEmpty else { return onFinish(nil) }
-                NSSound.beep()
+                onFailure()
                 onFinish(failure)
             }
         }
     }
 
-    private static func copy(_ data: Data) -> String? {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let copied = pasteboard.setData(data, forType: NSPasteboard.PasteboardType(format.type.identifier))
-        return copied ? nil : "The clipboard didn't accept the image."
-    }
-
-    static func save(_ data: Data, name: String, in directory: URL) -> String? {
-        let url = uniqueURL(in: directory, name: name)
+    private static func copy(
+        _ source: ExportSource, _ saving: SavingSettings, _ encoder: ImageEncoder,
+        to pasteboard: NSPasteboard, order: CopyOrder, number: Int
+    ) async -> String? {
         do {
-            try data.write(to: url, options: .withoutOverwriting)
+            let data = try await encoder.data(for: source, type: .png, quality: saving.quality, scale: saving.scale)
+            guard number > order.copied else { return nil }
+            pasteboard.clearContents()
+            guard pasteboard.setData(data, forType: .png) else { return "The clipboard didn't accept the image." }
+            order.copied = number
             return nil
         } catch {
-            Logger.capture.error("Saving \(url.path) failed: \(error.localizedDescription)")
             return error.localizedDescription
         }
     }
 
-    static func prepareDragFile(_ capture: Capture) -> PendingFile {
-        let pending = PendingFile()
-        let image = capture.image, scale = capture.scale
-        let name = fileName(for: capture.date)
-        pending.group.enter()
-        queue.async {
-            defer { pending.group.leave() }
-            guard let data = encode(image, scale: scale) else { return }
-            let directory = dragDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            let url = directory.appendingPathComponent(name).appendingPathExtension(format.fileExtension)
+    private nonisolated static func save(_ source: ExportSource, _ saving: SavingSettings, _ encoder: ImageEncoder) async -> String? {
+        do {
+            let type = await encoder.usableType(for: saving)
+            async let values = nameValues(for: source, saving)
+            let data = try await encoder.data(for: source, type: type, quality: saving.quality, scale: saving.scale)
+            _ = try write(data, named: saving.name, await values, type: type, in: saving.location)
+            return nil
+        } catch {
+            Logger.capture.error("Saving to \(saving.location.path) failed: \(error.localizedDescription)")
+            return error.localizedDescription
+        }
+    }
+
+    private nonisolated static func nameValues(for source: ExportSource, _ saving: SavingSettings) async -> NameValues {
+        let app = saving.name.uses(.app) ? await source.app?.value : nil
+        return NameValues(date: source.date, app: app, pixelSize: source.pixelSize(at: saving.scale))
+    }
+
+    nonisolated static func write(_ data: Data, named template: NameTemplate, _ values: NameValues, type: ImageType, in folder: URL) throws -> URL {
+        var counter = template.nextCounter(for: values, in: folder)
+        var path = template.path(for: values, counter: counter)
+        var copy = 1
+        while true {
+            let directory = path.dropLast().reduce(folder) { $0.appendingPathComponent($1, isDirectory: true) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let name = path[path.count - 1] + (copy > 1 ? " (\(copy))" : "")
+            let url = directory.appendingPathComponent("\(name).\(type.fileExtension)", isDirectory: false)
             do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try data.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists {
+                counter += 1
+                let next = template.path(for: values, counter: counter)
+                if next == path { copy += 1 }
+                path = next
+            }
+        }
+    }
+
+    static func prepareDragFile(_ capture: Capture, _ saving: SavingSettings, encoder: ImageEncoder = .shared) -> PendingFile {
+        let pending = PendingFile()
+        let source = capture.source
+        pending.group.enter()
+        Task.detached(priority: .userInitiated) {
+            defer { pending.group.leave() }
+            do {
+                let type = await encoder.usableType(for: saving)
+                async let values = nameValues(for: source, saving)
+                let data = try await encoder.data(for: source, type: type, quality: saving.quality, scale: saving.scale)
+                let counter = await saving.name.nextCounter(for: values, in: saving.location)
+                let name = await saving.name.path(for: values, counter: counter).last!
+                let url = try TemporaryFiles.makeDirectory().appendingPathComponent("\(name).\(type.fileExtension)", isDirectory: false)
                 try data.write(to: url)
-                pending.value = (url, data)
+                pending.value = DragFile(url: url, data: data, type: type)
             } catch {
                 Logger.capture.error("Writing drag file failed: \(error.localizedDescription)")
             }
         }
         return pending
     }
+}
 
-    // Receivers can read a dropped file after the drag session ends, so only stale files are removed.
-    static func purgeDragFiles(olderThan age: TimeInterval) {
-        queue.async {
-            let manager = FileManager.default
-            guard let entries = try? manager.contentsOfDirectory(at: dragDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-            let cutoff = Date(timeIntervalSinceNow: -age)
-            for entry in entries {
-                let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                if modified < cutoff { try? manager.removeItem(at: entry) }
-            }
-        }
-    }
+struct DragFile: Sendable {
+    let url: URL
+    let data: Data
+    let type: ImageType
 
-    private static var desktop: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
-    }
-
-    private static var dragDirectory: URL {
-        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("capture", isDirectory: true)
-    }
-
-    static func fileName(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        return "Capture \(formatter.string(from: date))"
-    }
-
-    private static func uniqueURL(in directory: URL, name: String) -> URL {
-        var url = directory.appendingPathComponent(name).appendingPathExtension(format.fileExtension)
-        var index = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = directory.appendingPathComponent("\(name) (\(index))").appendingPathExtension(format.fileExtension)
-            index += 1
-        }
-        return url
-    }
-
-    // DPI records the backing scale so Retina captures open at their on-screen size.
-    private static func encode(_ image: CGImage, scale: CGFloat) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, format.type.identifier as CFString, 1, nil) else { return nil }
-        let dpi = 72 * scale
-        let properties = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary
-        CGImageDestinationAddImage(destination, image, properties)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
+    @MainActor
+    var pasteboardItem: NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
+        return item
     }
 }
 
 final class PendingFile: @unchecked Sendable {
     fileprivate let group = DispatchGroup()
-    fileprivate var value: (url: URL, data: Data)?
+    fileprivate var value: DragFile?
 
-    func wait() -> (url: URL, data: Data)? {
-        group.wait()
-        return value
+    func wait(atMost limit: TimeInterval = .infinity) -> DragFile? {
+        let deadline: DispatchTime = limit == .infinity ? .distantFuture : .now() + limit
+        return group.wait(timeout: deadline) == .success ? value : nil
     }
 }

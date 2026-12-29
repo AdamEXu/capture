@@ -48,7 +48,8 @@ final class AlertTests {
         screen = try #require(NSScreen.screens.first)
         coordinator = Coordinator(
             store: store,
-            export: { [exports] set, capture, onFinish in
+            export: { [exports] request, capture, onFinish in
+                let set = request.exports
                 guard !set.isEmpty else { return onFinish(nil) }
                 exports.sets.append(set)
                 exports.dates.append(capture.date.timeIntervalSince1970)
@@ -475,8 +476,8 @@ final class AlertTests {
 
     private func makeImpatientCoordinator() -> Coordinator {
         Coordinator(
-            store: store, export: { [exports] set, _, onFinish in
-                exports.sets.append(set)
+            store: store, export: { [exports] request, _, onFinish in
+                exports.sets.append(request.exports)
                 exports.pending.append(onFinish)
             },
             alerts: presenter, grabLimit: 0.05, present: { _ in }
@@ -559,14 +560,5 @@ final class AlertTests {
         #expect(CaptureAlert.choice(for: .alertFirstButtonReturn) == .keep)
         #expect(CaptureAlert.choice(for: .alertSecondButtonReturn) == .discard)
         #expect(CaptureAlert.choice(for: .abort) == .keep)
-    }
-
-    @Test func aFailedWriteGivesTheSystemsReason() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture.tests.\(UUID().uuidString)")
-        let reason = try #require(ImageExport.save(Data([1]), name: "Capture", in: directory))
-        #expect(!reason.isEmpty)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(ImageExport.save(Data([1]), name: "Capture", in: directory) == nil)
     }
 }
