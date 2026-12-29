@@ -257,4 +257,58 @@ final class IconPickerTests {
         search("", in: picker)
         #expect(picker.emptyLabel.isHidden && !picker.categoryPopUp.isHidden)
     }
+
+    private func largePicker() async throws -> IconPickerViewController {
+        let (first, second) = ((0..<200).map { "a\($0)" }, (0..<200).map { "b\($0)" })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files: [String: Any] = [
+            "symbol_order.plist": ["star", "trash"] + first + second,
+            "categories.plist": [["key": "nature"], ["key": "weather"]],
+            "symbol_categories.plist": Dictionary(
+                uniqueKeysWithValues: first.map { ($0, ["nature"]) } + second.map { ($0, ["weather"]) }
+            ),
+        ]
+        for (name, content) in files {
+            try PropertyListSerialization.data(fromPropertyList: content, format: .binary, options: 0)
+                .write(to: directory.appendingPathComponent(name))
+        }
+        let library = SymbolLibrary(directory: directory)
+        for _ in 0..<200 where library.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        let picker = IconPickerViewController(symbolName: "trash", library: library, onChange: { _ in }, onDone: {})
+        _ = picker.view
+        try #require(picker.sections.map(\.title) == ["Suggested", "Nature", "Weather", "More"])
+        return picker
+    }
+
+    private func scroll(_ picker: IconPickerViewController, to y: CGFloat) {
+        picker.scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+    }
+
+    @Test func theFirstArrowAfterChoosingACategoryShowsItsFirstSymbol() async throws {
+        let picker = try await largePicker()
+        picker.categoryPopUp.selectItem(withTitle: "Weather")
+        picker.chooseCategory()
+        press(#selector(NSResponder.moveDown), in: picker)
+        #expect(picker.cursor == IndexPath(item: 0, section: 2) && picker.nameLabel.stringValue == "b0")
+        press(#selector(NSResponder.moveDown), in: picker)
+        #expect(picker.cursor == IndexPath(item: SymbolGrid.columns, section: 2))
+    }
+
+    @Test func arrowsStartFromWhatIsInView() async throws {
+        let picker = try await largePicker()
+        let grid = SymbolGrid(counts: picker.sections.map(\.names.count))
+        let y = grid.top(of: 1) + SymbolGrid.cellSize * 10.5
+        scroll(picker, to: y)
+        press(#selector(NSResponder.moveUp), in: picker)
+        #expect(picker.cursor == IndexPath(item: SymbolGrid.columns * 11, section: 1))
+        #expect(picker.scrollView.contentView.bounds.minY == y)
+        press(#selector(NSResponder.moveRight), in: picker)
+        #expect(picker.cursor == IndexPath(item: SymbolGrid.columns * 11 + 1, section: 1))
+
+        scroll(picker, to: 0)
+        press(#selector(NSResponder.moveRight), in: picker)
+        #expect(picker.sections[0].names == ["trash", "star"] && picker.cursor == IndexPath(item: 1, section: 0))
+    }
 }

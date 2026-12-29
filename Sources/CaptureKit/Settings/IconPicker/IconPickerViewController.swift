@@ -18,7 +18,7 @@ final class IconPickerViewController: NSViewController {
     let nameLabel = NSTextField(labelWithString: "")
     let collectionView = SymbolCollectionView()
     private let layout = SymbolGridLayout()
-    private let scrollView = NSScrollView()
+    let scrollView = NSScrollView()
     private let topSeparator = NSBox()
 
     private let onChange: (String) -> Void
@@ -162,8 +162,13 @@ final class IconPickerViewController: NSViewController {
 
     func move(_ move: SymbolGrid.Move) {
         guard !sections.isEmpty else { return }
-        guard let cursor else { return moveCursor(to: IndexPath(item: 0, section: 0)) }
-        moveCursor(to: layout.grid.path(from: cursor, moving: move))
+        let visible = scrollView.contentView.bounds
+        let shown = layout.grid.paths(in: visible).filter { layout.grid.frame(of: $0).intersects(visible) }
+        if let start = shown.first(where: { $0 == cursor }) ?? shown.first(where: { name(at: $0) == selectedName }) {
+            moveCursor(to: layout.grid.path(from: start, moving: move))
+        } else if let first = shown.first(where: { visible.contains(layout.grid.frame(of: $0)) }) {
+            moveCursor(to: first)
+        }
     }
 
     private func moveCursor(to path: IndexPath) {
@@ -239,7 +244,7 @@ final class IconPickerViewController: NSViewController {
     @objc func chooseCategory() {
         guard let section = sections.firstIndex(where: { $0.title == categoryPopUp.titleOfSelectedItem }) else { return }
         scroll(to: layout.grid.top(of: section))
-        cursor = IndexPath(item: 0, section: section)
+        cursor = nil
         showsCursor = false
         refreshHighlights()
     }
