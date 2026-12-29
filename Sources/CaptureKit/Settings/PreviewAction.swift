@@ -62,6 +62,10 @@ struct CustomAction: Identifiable, Equatable, Sendable {
 
     var actionID: ActionID { .custom(id) }
 
+    var activeCommand: String? {
+        runsCommand && !command.allSatisfy(\.isWhitespace) ? command : nil
+    }
+
     func saving(defaults: SavingSettings) -> SavingSettings {
         usesDefaultSaving ? defaults : ownSaving ?? defaults
     }
@@ -89,7 +93,7 @@ struct PreviewAction: Equatable, Sendable {
     let title: String
     let symbolName: String
     var symbolPointSize: CGFloat = 14
-    let toolTip: String
+    var toolTip: String
     var exports: ExportSet = []
     var discards = false
 

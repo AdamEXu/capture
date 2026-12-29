@@ -82,9 +82,9 @@ final class PreviewButton: NSGlassEffectView {
     }
 }
 
-private final class CircleControl: NSButton {
+final class CircleControl: NSButton {
     private static let iconColor = dynamic(light: gray(28), dark: gray(250))
-    private static let fill = dynamic(light: gray(255, alpha: 0.6), dark: gray(28, alpha: 0.66))
+    static let fill = dynamic(light: gray(255, alpha: 0.6), dark: gray(28, alpha: 0.66))
     private static let pressedFill = dynamic(light: gray(200, alpha: 0.6), dark: gray(72, alpha: 0.66))
 
     var canPress: (() -> Bool)?

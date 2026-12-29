@@ -10,44 +10,8 @@ struct EncodingFailure: LocalizedError {
 // It must not need the main thread, which may be waiting for a drag file.
 typealias ExternalEncoder = @Sendable (_ png: Data, _ quality: Double) async throws -> Data
 
-struct ExportSource: Sendable {
-    let image: CGImage
-    let scale: CGFloat
-    let date: Date
-    var app: Task<String?, Never>?
-    let encodings = EncodingCache()
-
-    func pixelSize(at scale: SavingScale) -> CGSize {
-        let factor = scale.outputScale(from: self.scale) / self.scale
-        guard factor < 1 else { return CGSize(width: image.width, height: image.height) }
-        return CGSize(width: max((CGFloat(image.width) * factor).rounded(), 1), height: max((CGFloat(image.height) * factor).rounded(), 1))
-    }
-}
-
-actor EncodingCache {
-    struct Key: Hashable {
-        let type: ImageType
-        let quality: Double?
-        let scale: CGFloat
-    }
-
-    private var tasks: [Key: Task<Data, Error>] = [:]
-
-    func data(for key: Key, encode: @escaping @Sendable () async throws -> Data) async throws -> Data {
-        if let task = tasks[key] { return try await task.value }
-        let task = Task.detached(priority: .userInitiated, operation: encode)
-        tasks[key] = task
-        do {
-            return try await task.value
-        } catch {
-            tasks[key] = nil
-            throw error
-        }
-    }
-}
-
 struct ImageEncoder: Sendable {
-    static let shared = ImageEncoder()
+    static let shared = ImageEncoder(locator: .shared)
 
     // Gives nil for as long as the tool for a type does not work.
     var external: @Sendable (ImageType) async -> ExternalEncoder? = { _ in nil }
@@ -70,6 +34,18 @@ struct ImageEncoder: Sendable {
             guard let encoder = await external(type) else { throw EncodingFailure(type: type) }
             let png = try await data(for: source, type: .png, quality: quality, scale: scale)
             return try await encoder(png, quality)
+        }
+    }
+
+    // A tool can stop working between two saves, and the type before it is still written then.
+    func encode(_ source: ExportSource, _ saving: SavingSettings) async throws -> (type: ImageType, data: Data) {
+        let type = await usableType(for: saving)
+        do {
+            return (type, try await data(for: source, type: type, quality: saving.quality, scale: saving.scale))
+        } catch {
+            let fallback = await usableType(for: saving)
+            guard fallback != type else { throw error }
+            return (fallback, try await data(for: source, type: fallback, quality: saving.quality, scale: saving.scale))
         }
     }
 
@@ -100,6 +76,16 @@ struct ImageEncoder: Sendable {
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
+    }
+}
+
+extension ImageEncoder {
+    init(locator: ToolLocator) {
+        let encoder = ToolEncoder(locator: locator)
+        external = { type in
+            guard let tool = type.tool, await locator.status(of: tool).path != nil else { return nil }
+            return { try await encoder.encode(png: $0, with: tool, quality: $1) }
+        }
     }
 }
 

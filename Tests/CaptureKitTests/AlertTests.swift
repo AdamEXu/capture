@@ -32,6 +32,7 @@ final class AlertTests {
 
     private static let saveFailed = CaptureAlert(title: "Couldn't save the screenshot", message: "Disk full")
     private static let copyFailed = CaptureAlert(title: "Couldn't copy the screenshot", message: "Refused")
+    private static let unsaved = CaptureAlert.unsaved(in: SavingSettings().location)
     private static let diskFull = ExportFailure(save: "Disk full")
 
     private let suite = NSTemporaryDirectory() + "capture.tests.\(UUID().uuidString)"
@@ -293,7 +294,7 @@ final class AlertTests {
     @Test func quittingWithAnUnsavedPreviewSavesItOnKeep() throws {
         try openPreview(at: 5)
         #expect(!quit())
-        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        #expect(presenter.shown == [Self.unsaved] && replies.isEmpty)
         presenter.answer(.keep)
         #expect(exports.sets == [.save] && exports.dates == [5] && replies.isEmpty)
         exports.finish()
@@ -313,7 +314,7 @@ final class AlertTests {
         presenter.answer(.keep)
         exports.finish(Self.diskFull)
         #expect(replies == [false])
-        #expect(presenter.shown == [.unsaved, Self.saveFailed])
+        #expect(presenter.shown == [Self.unsaved, Self.saveFailed])
         presenter.answer(.keep)
         #expect(coordinator.previews.map { date(of: $0) } == [5])
 
@@ -342,7 +343,7 @@ final class AlertTests {
         try openPreview().perform(.save)
         #expect(!quit())
         exports.finish(Self.diskFull)
-        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        #expect(presenter.shown == [Self.unsaved] && replies.isEmpty)
     }
 
     @Test func quittingAsksAboutEveryUnsavedPreview() throws {
@@ -353,7 +354,7 @@ final class AlertTests {
         #expect(!quit())
         presenter.answer(.keep)
         exports.finish()
-        #expect(presenter.shown == [Self.saveFailed, .unsaved, .unsaved] && replies.isEmpty)
+        #expect(presenter.shown == [Self.saveFailed, Self.unsaved, Self.unsaved] && replies.isEmpty)
         presenter.answer(.discard)
         #expect(replies == [true] && exports.dates == [1, 1])
     }
@@ -366,7 +367,7 @@ final class AlertTests {
         coordinator.captureEnded(shot, with: makeCapture(at: 2), toClipboard: false)
         #expect(exports.dates == [1] && presenter.shown.isEmpty)
         exports.finish()
-        #expect(presenter.shown == [.unsaved])
+        #expect(presenter.shown == [Self.unsaved])
         presenter.answer(.keep)
         exports.finish()
         #expect(exports.dates == [1, 2] && replies == [true])
@@ -377,7 +378,7 @@ final class AlertTests {
         #expect(!quit())
         #expect(replies.isEmpty)
         coordinator.captureEnded(shot, with: makeCapture(at: 9), toClipboard: false)
-        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        #expect(presenter.shown == [Self.unsaved] && replies.isEmpty)
         presenter.answer(.keep)
         exports.finish()
         #expect(exports.dates == [9] && replies == [true])
@@ -441,7 +442,7 @@ final class AlertTests {
         panel.perform(.copy)
         exports.finish()
         #expect(!quit())
-        #expect(presenter.shown == [.unsaved])
+        #expect(presenter.shown == [Self.unsaved])
         presenter.answer(.keep)
         #expect(exports.sets == [[.save, .copy], .copy, .save])
         exports.finish()
@@ -471,7 +472,7 @@ final class AlertTests {
         #expect(!quit())
         presenter.answer(.discard)
         presenter.answer(.discard)
-        #expect(presenter.shown == [Self.saveFailed, Self.saveFailed, .unsaved, .unsaved] && replies == [true])
+        #expect(presenter.shown == [Self.saveFailed, Self.saveFailed, Self.unsaved, Self.unsaved] && replies == [true])
     }
 
     private func makeImpatientCoordinator() -> Coordinator {
@@ -503,7 +504,7 @@ final class AlertTests {
         let stuck = coordinator.captureBegan()
         #expect(!coordinator.prepareToQuit { self.replies.append($0) })
         try await wait { !presenter.shown.isEmpty }
-        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        #expect(presenter.shown == [Self.unsaved] && replies.isEmpty)
         presenter.answer(.keep)
         exports.finish(Self.diskFull)
         presenter.answer(.discard)
@@ -530,7 +531,7 @@ final class AlertTests {
         session.cancel()
         session.onPick?()
         try await wait { !presenter.shown.isEmpty }
-        #expect(presenter.shown == [.unsaved])
+        #expect(presenter.shown == [Self.unsaved])
     }
 
     @Test func keepingAFailedSaveWhileQuittingCancelsTheQuit() throws {
@@ -556,7 +557,7 @@ final class AlertTests {
         #expect(alert.buttons.map(\.title) == ["Keep", "Discard"])
         #expect(alert.buttons.map(\.keyEquivalent) == ["\r", ""])
         #expect(alert.buttons.map(\.hasDestructiveAction) == [false, true])
-        #expect(CaptureAlert.unsaved.title == "Keep this screenshot?" && CaptureAlert.unsaved.message.contains("hasn't been saved"))
+        #expect(Self.unsaved.title == "Keep this screenshot?" && Self.unsaved.message.contains("hasn't been saved"))
         #expect(CaptureAlert.choice(for: .alertFirstButtonReturn) == .keep)
         #expect(CaptureAlert.choice(for: .alertSecondButtonReturn) == .discard)
         #expect(CaptureAlert.choice(for: .abort) == .keep)

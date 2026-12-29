@@ -103,4 +103,55 @@ struct ToolLocatorTests {
             Issue.record("cjxl is installed but was not found")
         }
     }
+
+    @Test func savesFallBackAsSoonAsTheToolStopsWorking() async throws {
+        let path = try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
+        let encoder = ImageEncoder(locator: try locator())
+        var saving = SavingSettings()
+        saving.choose(.jpeg)
+        saving.choose(.webp)
+        let working = try await encoder.encode(ExportSource(image: ToolFixture.image(), scale: 2, date: Date()), saving)
+        #expect(working.type == .webp && working.data == Data("RIFF0000WEBP".utf8))
+        try FileManager.default.removeItem(atPath: path)
+        #expect(try await encoder.encode(ExportSource(image: ToolFixture.image(), scale: 2, date: Date()), saving).type == .jpeg)
+        #expect(await encoder.usableType(for: saving) == .jpeg)
+        try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
+        #expect(await encoder.usableType(for: saving) == .jpeg)
+    }
+
+    @MainActor
+    @Test func pathsFromTheSettingsAreUsedAndRemembered() async throws {
+        let suite = NSTemporaryDirectory() + "capture.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(atPath: suite + ".plist")
+        }
+        let chosen = try fixture.script("my tools/cwebp", ToolFixture.workingWebP)
+        let store = SettingsStore(defaults: defaults), locator = try locator()
+        let observation = locator.follow(store)
+        defer { observation.cancel() }
+        store.update { $0.toolPaths[.cwebp] = chosen }
+        #expect(await locator.status(of: .cwebp) == .available(chosen))
+
+        let reopened = SettingsStore(defaults: defaults), next = try self.locator()
+        #expect(reopened.settings.toolPaths == [.cwebp: chosen])
+        next.follow(reopened).cancel()
+        #expect(await next.status(of: .cwebp) == .available(chosen))
+        store.update { $0.toolPaths = [:] }
+        #expect(await locator.status(of: .cwebp) == .missing)
+    }
+
+    @Test func theInstalledToolWritesWebP() async throws {
+        let locator = ToolLocator()
+        guard await locator.status(of: .cwebp).path != nil else { return }
+        var saving = SavingSettings()
+        saving.choose(.webp)
+        saving.scale = .standard
+        let source = ExportSource(image: ToolFixture.image(width: 80, height: 60), scale: 2, date: Date())
+        let (type, data) = try await ImageEncoder(locator: locator).encode(source, saving)
+        let image = try #require(ScratchPNG.decode(data))
+        #expect(type == .webp && image.width == 40 && image.height == 30)
+        #expect(image.colorSpace?.name == CGColorSpace.displayP3)
+    }
 }

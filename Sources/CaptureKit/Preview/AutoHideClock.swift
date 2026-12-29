@@ -1,7 +1,7 @@
 import Foundation
 
 struct AutoHideClock: Equatable, Sendable {
-    enum PauseReason: Sendable { case hover, menu, drag, failure, alert }
+    enum PauseReason: Sendable { case hover, menu, drag, failure, alert, command }
 
     private var remaining: TimeInterval?
     private var runningSince: TimeInterval?

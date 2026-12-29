@@ -84,9 +84,9 @@ final class CoordinatorTests {
         try #require(coordinator.result).timeRanOut()
         store.update { $0.hideDelay = .immediately }
         coordinator.deliver(makeCapture(), toClipboard: false)
-        let chain = ExportRequest(exports: [.save, .copy], saving: own)
+        let chain = ExportRequest(exports: [.save, .copy], saving: own, action: seeded)
         #expect(log.requests == [
-            ExportRequest(exports: .copy, saving: defaults), ExportRequest(exports: .save, saving: defaults), chain, chain, chain,
+            ExportRequest(exports: .copy, saving: defaults, action: .copy), ExportRequest(exports: .save, saving: defaults), chain, chain, chain,
         ])
     }
 

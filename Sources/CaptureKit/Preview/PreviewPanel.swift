@@ -28,6 +28,7 @@ final class PreviewPanel: NSObject {
     private var closing: Closing?
     private var closeTimer: Timer?
     private var exportsInFlight = 0
+    private var runningCommands: [ActionID] = []
     private var losses = ExportFailure()
     private var wasDraggedOut = false
     private var openMenu: NSMenu?
@@ -106,11 +107,11 @@ final class PreviewPanel: NSObject {
     }
 
     func resolveForReplacement() {
-        close(exporting: ExportRequest(exports: disposition.exportsOnReplacement, saving: store.settings.saving))
+        close(exporting: disposition.requestOnReplacement(store.settings))
     }
 
     func saveBeforeQuit() {
-        close(exporting: ExportRequest(exports: .save, saving: store.settings.saving))
+        close(exporting: disposition.saveRequest(store.settings))
     }
 
     func holdForAlert(_ held: Bool) {
@@ -128,22 +129,26 @@ final class PreviewPanel: NSObject {
     }
 
     func perform(_ id: ActionID) {
-        guard !closed, let action = settings.action(id) else { return }
-        guard !action.exports.isEmpty else {
+        guard !closed, !runningCommands.contains(id), let action = settings.action(id) else { return }
+        let full = settings.request(for: action)
+        guard !full.isEmpty else {
             if action.discards { close() }
             return
         }
-        let request = disposition.request(for: action, saving: settings.saving(for: id))
-        if !request.exports.isEmpty { exportNow(request) }
+        let request = disposition.remaining(of: full)
+        if !request.isEmpty { exportNow(request) }
         if action.discards {
             closing = .discarding
             closeTimer?.invalidate()
-        } else if settings.closesAfterExport {
-            closeAfterConfirming(id)
         }
-        view.showConfirmation(for: id)
+        if request.command == nil { confirm(full) }
         panel.releaseKey()
         closeIfDone()
+    }
+
+    private func confirm(_ request: ExportRequest) {
+        if settings.closesAfterExport, !request.isCommandOnly { closeAfterConfirming(request.action) }
+        view.showConfirmation(for: request.action)
     }
 
     func confirmationEnded() {
@@ -155,38 +160,55 @@ final class PreviewPanel: NSObject {
     private func exportNow(_ request: ExportRequest) {
         disposition.began(request)
         exportsInFlight += 1
+        if request.command != nil, !closed {
+            runningCommands.append(request.action)
+            pauseHiding(for: .command)
+            showRunningCommands()
+        }
         export(request, capture) { self.exportEnded(request, failure: $0) }
     }
 
     private func exportEnded(_ request: ExportRequest, failure: ExportFailure?) {
         exportsInFlight -= 1
-        let failed = failure?.exports ?? []
-        disposition.ended(request, failed: failed)
+        disposition.ended(request, failure)
         if closed {
             if request.exports.contains(.save) { losses.save = failure?.save }
             if request.exports.contains(.copy) { losses.copy = failure?.copy }
-            if exportsInFlight == 0, !losses.exports.isEmpty, !wasDraggedOut { onLoss(self, losses) }
+            if request.command != nil {
+                losses.command = failure?.command
+                losses.wasStopped = failure?.wasStopped == true
+            }
+            if exportsInFlight == 0, !losses.isEmpty, !wasDraggedOut { onLoss(self, losses) }
             return
         }
-        if disposition.failed.isEmpty {
-            resumeHiding(from: .failure)
-        } else {
+        if disposition.hasFailed {
             pauseHiding(for: .failure)
-        }
-        if failed.isEmpty {
-            closeIfDone()
         } else {
-            for action in settings.actions where !failed.isDisjoint(with: action.exports) {
+            resumeHiding(from: .failure)
+        }
+        if request.command != nil {
+            runningCommands.removeAll { $0 == request.action }
+            if runningCommands.isEmpty { resumeHiding(from: .command) }
+            showRunningCommands()
+            if failure == nil { confirm(request) }
+        }
+        guard let failure else { return closeIfDone() }
+        if failure.command == nil {
+            for action in settings.actions where !failure.exports.isDisjoint(with: action.exports) {
                 view.cancelConfirmation(for: action.id)
             }
-            cancelClosing()
         }
+        cancelClosing()
     }
 
-    private func close(exporting request: ExportRequest) {
+    private func showRunningCommands() {
+        view.showBusy(runningCommands.last.map { settings.action($0)?.title ?? "" })
+    }
+
+    private func close(exporting request: ExportRequest?) {
         guard !closed else { return }
         close()
-        if !request.exports.isEmpty { exportNow(request) }
+        if let request { exportNow(request) }
     }
 
     private func closeAfterConfirming(_ action: ActionID) {
@@ -214,8 +236,8 @@ final class PreviewPanel: NSObject {
     }
 
     func timeRanOut() {
-        let action = store.settings.resolvedTimeoutAction
-        close(exporting: ExportRequest(exports: disposition.exportsOnTimeout(action), saving: store.settings.saving(for: action.id)))
+        let settings = store.settings
+        close(exporting: disposition.requestOnTimeout(settings.request(for: settings.resolvedTimeoutAction)))
     }
 
     func pointerMoved() {
@@ -302,7 +324,7 @@ final class PreviewPanel: NSObject {
     private func settingsDidChange(to new: CaptureSettings) {
         let old = settings
         settings = new
-        if new.customActions != old.customActions {
+        if new.actions != old.actions {
             view.actions = new.actions
             offerAccessibilityActions()
         }
@@ -312,7 +334,7 @@ final class PreviewPanel: NSObject {
         }
         if !new.closesAfterExport, closing != .discarding { cancelClosing() }
         guard autoHides, new.hideDelay != old.hideDelay else { return }
-        if new.hideDelay == .immediately, disposition.failed.isEmpty {
+        if new.hideDelay == .immediately, !disposition.hasFailed {
             timeRanOut()
         } else {
             clock.start(after: new.hideDelay.interval, at: Self.now)

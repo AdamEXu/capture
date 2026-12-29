@@ -42,22 +42,28 @@ final class Coordinator {
     private(set) var result: PreviewPanel?
     private(set) var previews: [PreviewPanel] = []
     private var exportsInFlight = 0
+    private var commandsInFlight: [Int: CommandResults] = [:]
+    private var lastExport = 0
     private var quitReply: ((Bool) -> Void)?
     private var generation = 0
     private let grabLimit: TimeInterval
     private var grabTimer: Timer?
+    private let commandLimit: TimeInterval
+    private var commandTimer: Timer?
 
     init(
         store: SettingsStore = .shared,
         export: @escaping Exporter = ImageExport.perform,
         alerts: AlertPresenter = ModalAlertPresenter(),
         grabLimit: TimeInterval = 5,
+        commandLimit: TimeInterval = 5,
         present: @escaping @MainActor (PreviewPanel) -> Void = { $0.show() }
     ) {
         self.store = store
         self.export = export
         self.alerts = AlertQueue(presenter: alerts)
         self.grabLimit = grabLimit
+        self.commandLimit = commandLimit
         self.present = present
         self.alerts.onChange = { [weak self] in self?.updateHolds() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -73,6 +79,8 @@ final class Coordinator {
         guard !screens.isEmpty else { return }
         let id = captureBegan()
         TemporaryFiles.purge(olderThan: 600)
+        // The first check of a tool runs it, which would otherwise delay the save.
+        for tool in store.settings.externalTools { Task.detached { await ToolLocator.shared.status(of: tool) } }
         let date = Date()
         let generation = generation
         Task { @MainActor in
@@ -126,13 +134,12 @@ final class Coordinator {
     func deliver(_ capture: Capture, toClipboard: Bool) {
         let settings = store.settings
         if toClipboard {
-            exportWithoutPreview(ExportRequest(exports: .copy, saving: settings.saving), capture)
+            exportWithoutPreview(settings.request(for: .copy, exports: .copy), capture)
             return
         }
         result?.resolveForReplacement()
         if settings.hideDelay == .immediately {
-            let action = settings.resolvedTimeoutAction
-            exportWithoutPreview(ExportRequest(exports: action.exports, saving: settings.saving(for: action.id)), capture)
+            exportWithoutPreview(settings.request(for: settings.resolvedTimeoutAction), capture)
             return
         }
         result = openPreview(of: capture)
@@ -143,6 +150,7 @@ final class Coordinator {
         quitReply = reply
         updateHolds()
         limitGrab()
+        limitCommands()
         continueQuit()
         return false
     }
@@ -173,6 +181,21 @@ final class Coordinator {
         continueQuit()
     }
 
+    private func limitCommands() {
+        guard quitReply != nil, !commandsInFlight.isEmpty else { return }
+        commandTimer?.invalidate()
+        let timer = Timer(timeInterval: commandLimit, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopCommands() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        commandTimer = timer
+    }
+
+    private func stopCommands() {
+        guard quitReply != nil else { return }
+        commandsInFlight.values.forEach { $0.stop() }
+    }
+
     // An alert keeps clicks from every preview, so none may time out behind it.
     private func updateHolds() {
         let held = quitReply != nil || !alerts.isIdle
@@ -183,7 +206,7 @@ final class Coordinator {
         guard quitReply != nil, exportsInFlight == 0, !isGrabbing, alerts.isIdle else { return }
         guard let preview = unhandledPreview else { return finishQuit(true) }
         guard currentCapture == nil else { return }
-        alerts.ask(.unsaved) { choice in
+        alerts.ask(.unsaved(in: preview.disposition.saveRequest(store.settings).saving.location)) { choice in
             switch choice {
             case .keep: preview.saveBeforeQuit()
             case .discard: preview.close()
@@ -196,35 +219,51 @@ final class Coordinator {
         guard let reply = quitReply else { return }
         quitReply = nil
         grabTimer?.invalidate()
+        commandTimer?.invalidate()
         updateHolds()
         reply(quits)
     }
 
     private func runExport(_ request: ExportRequest, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) {
         exportsInFlight += 1
+        lastExport += 1
+        let id = lastExport
+        if request.command != nil { commandsInFlight[id] = capture.source.commands }
         export(request, capture) { failure in
             self.exportsInFlight -= 1
+            self.commandsInFlight[id] = nil
             onFinish(failure)
             self.continueQuit()
         }
+        if request.command != nil { limitCommands() }
     }
 
     private func exportWithoutPreview(_ request: ExportRequest, _ capture: Capture) {
         runExport(request, capture) { failure in
             guard let failure else { return }
             var disposition = CaptureDisposition()
-            disposition.ended(request, failed: failure.exports)
+            disposition.ended(request, failure)
             self.reportLoss(of: capture, disposition, failure)
         }
     }
 
     private func reportLoss(of capture: Capture, _ disposition: CaptureDisposition, _ failure: ExportFailure) {
+        if failure.wasStopped, quitReply != nil { return offerToSave(capture, disposition) }
         finishQuit(false)
         alerts.ask(.exportFailed(failure)) { choice in
             if choice == .keep {
                 self.finishQuit(false)
                 self.openPreview(of: capture, disposition: disposition, autoHides: false)
             }
+            self.continueQuit()
+        }
+    }
+
+    private func offerToSave(_ capture: Capture, _ disposition: CaptureDisposition) {
+        guard !disposition.isHandled else { return }
+        let request = disposition.saveRequest(store.settings)
+        alerts.ask(.unsaved(in: request.saving.location)) { choice in
+            if choice == .keep { self.exportWithoutPreview(request, capture) }
             self.continueQuit()
         }
     }

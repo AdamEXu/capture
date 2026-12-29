@@ -4,6 +4,10 @@ import os
 struct ExportFailure: Equatable, Sendable {
     var save: String?
     var copy: String?
+    var command: String?
+    var wasStopped = false
+
+    var isEmpty: Bool { exports.isEmpty && command == nil }
 
     var exports: ExportSet {
         var exports: ExportSet = []
@@ -13,9 +17,21 @@ struct ExportFailure: Equatable, Sendable {
     }
 }
 
+extension ExportFailure {
+    // Nothing that follows a failed command is done.
+    init(command reason: String, exports: ExportSet) {
+        self.init(save: exports.contains(.save) ? reason : nil, copy: exports.contains(.copy) ? reason : nil, command: reason)
+    }
+}
+
 struct ExportRequest: Equatable, Sendable {
     var exports: ExportSet
     var saving: SavingSettings
+    var command: String?
+    var action = ActionID.save
+
+    var isEmpty: Bool { exports.isEmpty && command == nil }
+    var isCommandOnly: Bool { exports.isEmpty && command != nil }
 }
 
 typealias Exporter = @MainActor (_ request: ExportRequest, _ capture: Capture, _ onFinish: @escaping @MainActor (ExportFailure?) -> Void) -> Void
@@ -31,26 +47,50 @@ enum ImageExport {
     static let perform = exporter(to: .general)
 
     static func exporter(
-        to pasteboard: NSPasteboard, encoder: ImageEncoder = .shared, onFailure: @escaping @MainActor () -> Void = { NSSound.beep() }
+        to pasteboard: NSPasteboard, encoder: ImageEncoder = .shared,
+        run: @escaping CommandRun = { try await CommandRunner.run($0, on: $1, scale: $2) },
+        onFailure: @escaping @MainActor () -> Void = { NSSound.beep() }
     ) -> Exporter {
         let order = CopyOrder()
         return { request, capture, onFinish in
-            guard !request.exports.isEmpty else { return onFinish(nil) }
-            let source = capture.source, saving = request.saving
+            guard !request.isEmpty else { return onFinish(nil) }
             order.requested += 1
             let number = order.requested
             Task {
-                async let saveFailure = request.exports.contains(.save) ? save(source, saving, encoder) : nil
-                var failure = ExportFailure()
-                if request.exports.contains(.copy) {
-                    failure.copy = await copy(source, saving, encoder, to: pasteboard, order: order, number: number)
-                }
-                failure.save = await saveFailure
-                guard !failure.exports.isEmpty else { return onFinish(nil) }
-                onFailure()
+                let failure = await export(request, capture.source, encoder, run, to: pasteboard, order: order, number: number)
+                guard !failure.isEmpty else { return onFinish(nil) }
+                if !failure.wasStopped { onFailure() }
                 onFinish(failure)
             }
         }
+    }
+
+    private static func export(
+        _ request: ExportRequest, _ original: ExportSource, _ encoder: ImageEncoder, _ run: @escaping CommandRun,
+        to pasteboard: NSPasteboard, order: CopyOrder, number: Int
+    ) async -> ExportFailure {
+        let source: ExportSource
+        do {
+            source = if let command = request.command {
+                try await original.changed(by: command, reusing: !request.isCommandOnly, run: run)
+            } else {
+                original
+            }
+        } catch is CancellationError {
+            // Only quitting stops a command, and the original is still worth saving then.
+            source = original
+            if request.isCommandOnly { return ExportFailure(command: "The command was stopped.", wasStopped: true) }
+        } catch {
+            Logger.capture.error("Command failed: \(error.localizedDescription)")
+            return ExportFailure(command: error.localizedDescription, exports: request.exports)
+        }
+        async let saveFailure = request.exports.contains(.save) ? save(source, request.saving, encoder) : nil
+        var failure = ExportFailure()
+        if request.exports.contains(.copy) {
+            failure.copy = await copy(source, request.saving, encoder, to: pasteboard, order: order, number: number)
+        }
+        failure.save = await saveFailure
+        return failure
     }
 
     private static func copy(
@@ -71,9 +111,8 @@ enum ImageExport {
 
     private nonisolated static func save(_ source: ExportSource, _ saving: SavingSettings, _ encoder: ImageEncoder) async -> String? {
         do {
-            let type = await encoder.usableType(for: saving)
             async let values = nameValues(for: source, saving)
-            let data = try await encoder.data(for: source, type: type, quality: saving.quality, scale: saving.scale)
+            let (type, data) = try await encoder.encode(source, saving)
             _ = try write(data, named: saving.name, await values, type: type, in: saving.location)
             return nil
         } catch {
@@ -115,9 +154,8 @@ enum ImageExport {
         Task.detached(priority: .userInitiated) {
             defer { pending.group.leave() }
             do {
-                let type = await encoder.usableType(for: saving)
                 async let values = nameValues(for: source, saving)
-                let data = try await encoder.data(for: source, type: type, quality: saving.quality, scale: saving.scale)
+                let (type, data) = try await encoder.encode(source, saving)
                 let counter = await saving.name.nextCounter(for: values, in: saving.location)
                 let name = await saving.name.path(for: values, counter: counter).last!
                 let url = try TemporaryFiles.makeDirectory().appendingPathComponent("\(name).\(type.fileExtension)", isDirectory: false)

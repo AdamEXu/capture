@@ -85,6 +85,7 @@ final class PreviewView: NSView {
     private var pose: Pose
     private var placed: [PlacedButton] = []
     private var transition: Transition?
+    private(set) var busyBadge: BusyBadge?
 
     init(image: CGImage, imageSize: CGSize, metrics: PreviewMetrics, settings: CaptureSettings, mode: Mode) {
         self.imageSize = imageSize
@@ -141,6 +142,21 @@ final class PreviewView: NSView {
 
     func cancelConfirmation(for action: ActionID) {
         for item in placed where item.button.action == action { item.view.cancelConfirmation() }
+    }
+
+    func showBusy(_ title: String?) {
+        guard let title else {
+            busyBadge?.dismiss()
+            busyBadge = nil
+            return
+        }
+        let badge = busyBadge ?? BusyBadge(tone: tone)
+        badge.title = title
+        guard busyBadge == nil else { return }
+        busyBadge = badge
+        addSubview(badge)
+        place()
+        badge.present()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -283,6 +299,7 @@ final class PreviewView: NSView {
             width: pictureSize.width, height: pictureSize.height
         )
         hairline.frame = thumbnail.frame
+        busyBadge?.setFrameOrigin(NSPoint(x: (box.midX - BusyBadge.size / 2).rounded(), y: (box.midY - BusyBadge.size / 2).rounded()))
         for item in placed {
             let origin = item.origin(in: pose.panel)
             item.view.frame = CGRect(origin: CGPoint(x: panel.minX + origin.x, y: panel.minY + origin.y), size: item.button.frame.size)

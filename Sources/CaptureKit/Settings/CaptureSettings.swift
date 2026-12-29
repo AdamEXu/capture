@@ -84,14 +84,30 @@ struct CaptureSettings: Equatable, Sendable {
     var timeoutAction = ActionID.save
     var customActions = [CustomAction.saveAndCopy]
     var saving = SavingSettings()
+    var toolPaths: [ExternalTool: String] = [:]
 
     func saving(for id: ActionID) -> SavingSettings {
         customActions.first { $0.actionID == id }?.saving(defaults: saving) ?? saving
     }
 
+    func request(for id: ActionID, exports: ExportSet) -> ExportRequest {
+        let command = customActions.first { $0.actionID == id }?.activeCommand
+        return ExportRequest(exports: exports, saving: saving(for: id), command: command, action: id)
+    }
+
+    func request(for action: PreviewAction) -> ExportRequest {
+        request(for: action.id, exports: action.exports)
+    }
+
+    var externalTools: Set<ExternalTool> {
+        Set(([.save] + customActions.map(\.actionID)).compactMap { saving(for: $0).type.tool })
+    }
+
     // In menu order, with a separator between groups.
     var actionGroups: [[PreviewAction]] {
-        [PreviewAction.builtIn, customActions.map(PreviewAction.init)].filter { !$0.isEmpty }
+        var save = PreviewAction.save
+        save.toolTip = "Save to \(saving.location.lastPathComponent) (⌘S)"
+        return [[save, .copy, .discard], customActions.map(PreviewAction.init)].filter { !$0.isEmpty }
     }
 
     var actions: [PreviewAction] { actionGroups.flatMap { $0 } }

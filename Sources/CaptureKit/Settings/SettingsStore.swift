@@ -2,13 +2,18 @@ import Foundation
 
 @MainActor
 final class SettingsStore {
-    static let shared = SettingsStore(defaults: .standard)
+    static let shared = {
+        let store = SettingsStore(defaults: .standard)
+        ToolLocator.shared.follow(store)
+        return store
+    }()
 
     private static let closeAfterExportKey = "previewCloseAfterExport"
     private static let hideAfterKey = "previewHideAfter"
     private static let timeoutActionKey = "previewTimeoutAction"
     private static let customActionsKey = "customActions"
     private static let savingKey = "saving"
+    private static let toolPathsKey = "toolPaths"
     private static let noAction = "none"
 
     private let defaults: UserDefaults
@@ -48,6 +53,9 @@ final class SettingsStore {
         if new.timeoutAction != old.timeoutAction { defaults.set(new.timeoutAction.storedValue, forKey: Self.timeoutActionKey) }
         if new.customActions != old.customActions { defaults.set(new.customActions.map(\.stored), forKey: Self.customActionsKey) }
         if new.saving != old.saving { defaults.set(new.saving.stored, forKey: Self.savingKey) }
+        if new.toolPaths != old.toolPaths {
+            defaults.set(Dictionary(uniqueKeysWithValues: new.toolPaths.map { ($0.rawValue, $1) }), forKey: Self.toolPathsKey)
+        }
     }
 
     private static func read(_ defaults: UserDefaults) -> CaptureSettings {
@@ -61,6 +69,9 @@ final class SettingsStore {
         if let stored = defaults.object(forKey: timeoutActionKey) as? String { settings.timeoutAction = ActionID(storedValue: stored) }
         if let stored = defaults.object(forKey: customActionsKey) as? [Any] { settings.customActions = customActions(from: stored) }
         settings.saving = SavingSettings(stored: defaults.object(forKey: savingKey))
+        for (name, path) in defaults.dictionary(forKey: toolPathsKey) ?? [:] {
+            if let tool = ExternalTool(rawValue: name), let path = path as? String { settings.toolPaths[tool] = path }
+        }
         settings.dropMissingActions()
         return settings
     }
@@ -77,6 +88,20 @@ final class SettingsStore {
         case .topRight: "previewCornerTopRight"
         case .bottomLeft: "previewCornerBottomLeft"
         case .bottomRight: "previewCornerBottomRight"
+        }
+    }
+}
+
+extension ToolLocator {
+    @MainActor @discardableResult
+    func follow(_ store: SettingsStore) -> SettingsObservation {
+        var known = store.settings.toolPaths
+        for (tool, path) in known { setChosenPath(path, for: tool) }
+        return store.observe { settings in
+            for tool in ExternalTool.allCases where settings.toolPaths[tool] != known[tool] {
+                self.setChosenPath(settings.toolPaths[tool], for: tool)
+            }
+            known = settings.toolPaths
         }
     }
 }

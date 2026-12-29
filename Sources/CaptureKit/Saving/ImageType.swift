@@ -36,6 +36,14 @@ enum ImageType: String, CaseIterable, Sendable {
     }
 
     var isLossy: Bool { self != .png }
-    var isExternal: Bool { self == .webp || self == .jpegXL }
+    var isExternal: Bool { tool != nil }
+
+    var tool: ExternalTool? {
+        switch self {
+        case .webp: .cwebp
+        case .jpegXL: .cjxl
+        case .png, .jpeg, .heic, .avif: nil
+        }
+    }
     var isWrittenBySystem: Bool { !isExternal && Self.systemTypes.contains(identifier) }
 }

@@ -6,11 +6,16 @@ struct CaptureAlert: Equatable, Sendable {
     let title: String
     let message: String
 
-    static let unsaved = CaptureAlert(title: "Keep this screenshot?", message: "It hasn't been saved. Keep saves it to the Desktop.")
+    static func unsaved(in folder: URL) -> CaptureAlert {
+        let name = folder.path == SavingSettings.desktop ? "the Desktop" : "“\(folder.lastPathComponent)”"
+        return CaptureAlert(title: "Keep this screenshot?", message: "It hasn't been saved. Keep saves it to \(name).")
+    }
 
     static func exportFailed(_ failure: ExportFailure) -> CaptureAlert {
-        if let reason = failure.save {
+        if let reason = failure.save, reason != failure.command {
             CaptureAlert(title: "Couldn't save the screenshot", message: reason)
+        } else if let reason = failure.command {
+            CaptureAlert(title: "Couldn't run the command", message: reason)
         } else {
             CaptureAlert(title: "Couldn't copy the screenshot", message: failure.copy ?? "")
         }
