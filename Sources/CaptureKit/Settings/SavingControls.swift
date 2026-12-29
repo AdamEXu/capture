@@ -22,7 +22,8 @@ final class SavingControls: NSObject {
     }
 
     let nameField = NameField()
-    let nameMenu = NSPopUpButton(frame: .zero, pullsDown: true)
+    let nameButton = NSButton(title: "", target: nil, action: nil)
+    let nameMenu = NSMenu()
     let qualitySlider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
     let toolRow = ToolRow()
     let qualityRow = CardRow("Quality")
@@ -150,7 +151,6 @@ final class SavingControls: NSObject {
         })
         for (item, type) in zip(typePopUp.itemArray.filter { !$0.isSeparatorItem }, ImageType.builtIn + ImageType.external) where type.isExternal {
             item.attributedTitle = missing.contains(type) ? Self.marked(type.title, font: typePopUp.font) : nil
-            item.title = type.title
             item.setAccessibilityLabel(missing.contains(type) ? "\(type.title), not installed" : type.title)
         }
     }
@@ -265,6 +265,10 @@ final class SavingControls: NSObject {
         }
     }
 
+    @objc private func openNameMenu() {
+        nameMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: nameButton.isFlipped ? nameButton.bounds.maxY + 4 : -4), in: nameButton)
+    }
+
     @objc private func insertToken(_ item: NSMenuItem) {
         if let token = item.representedObject as? String { NameToken(rawValue: token).map(nameField.insert) }
     }
@@ -274,18 +278,19 @@ final class SavingControls: NSObject {
         typeRow.placeTrailing(typePopUp, width: SettingsCard.popUpWidth)
         scaleRow.placeTrailing(scalePopUp, width: SettingsCard.popUpWidth)
 
-        let plus = NSMenuItem()
-        plus.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        nameMenu.menu?.addItem(plus)
         for token in NameToken.allCases {
             let item = NSMenuItem(title: token.title, action: #selector(insertToken), keyEquivalent: "")
             item.target = self
             item.representedObject = token.rawValue
-            nameMenu.menu?.addItem(item)
+            nameMenu.addItem(item)
         }
-        (nameMenu.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
-        nameMenu.imagePosition = .imageOnly
-        nameMenu.toolTip = "Insert"
+        nameButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        nameButton.imagePosition = .imageOnly
+        nameButton.toolTip = "Insert"
+        nameButton.target = self
+        nameButton.action = #selector(openNameMenu)
+        nameButton.sendAction(on: .leftMouseDown)
+        nameButton.setAccessibilityRole(.menuButton)
         nameField.onChange = { [weak self] in
             guard let self else { return }
             let template = nameField.template
@@ -297,8 +302,8 @@ final class SavingControls: NSObject {
         example.allowsExpansionToolTips = true
         example.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameRow.place(nameField)
-        nameRow.placeTrailing(nameMenu, width: 28)
-        nameMenu.setAccessibilityLabel("Insert into name")
+        nameRow.placeTrailing(nameButton, width: 28)
+        nameButton.setAccessibilityLabel("Insert into name")
         nameRow.place(example, centerY: 46.5)
 
         qualitySlider.target = self
@@ -321,9 +326,9 @@ final class SavingControls: NSObject {
         toolRow.onChoose = { [weak self] in self?.chooseTool() }
         NSLayoutConstraint.activate([
             nameField.widthAnchor.constraint(equalToConstant: widths.name),
-            nameField.trailingAnchor.constraint(equalTo: nameMenu.leadingAnchor, constant: -7.5),
+            nameField.trailingAnchor.constraint(equalTo: nameButton.leadingAnchor, constant: -7.5),
             example.leadingAnchor.constraint(equalTo: nameField.leadingAnchor, constant: 8),
-            example.trailingAnchor.constraint(lessThanOrEqualTo: nameMenu.trailingAnchor),
+            example.trailingAnchor.constraint(lessThanOrEqualTo: nameButton.trailingAnchor),
             percent.trailingAnchor.constraint(equalTo: qualityRow.trailingAnchor, constant: -SettingsCard.inset),
             percent.widthAnchor.constraint(equalToConstant: 40),
             percent.centerYAnchor.constraint(equalTo: qualityRow.centerYAnchor),

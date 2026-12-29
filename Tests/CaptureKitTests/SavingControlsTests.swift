@@ -94,6 +94,8 @@ final class SavingControlsTests {
         controls.typePopUp.sendAction(controls.typePopUp.action, to: controls.typePopUp.target)
         #expect(await eventually { !self.controls.toolRow.isHidden })
         #expect(controls.toolRow.label.stringValue == "WebP needs a free tool, cwebp" && controls.toolRow.mainButton.title == "Install")
+        #expect(controls.typePopUp.accessibilityValue() as? String == "WebP")
+        #expect((controls.typePopUp.cell as? NSPopUpButtonCell)?.menuItem?.title == "WebP")
         #expect(store.settings.saving.type == .webp && store.settings.saving.fallbackType == .png)
         #expect(content.saving.height == small + CardRow.captionedHeight + CardRow.height)
         controls.toolRow.mainButton.performClick(nil)

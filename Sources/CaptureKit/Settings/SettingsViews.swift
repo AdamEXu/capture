@@ -408,14 +408,18 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
         guard let index = choices.firstIndex(where: { $0.value == value }) else { return }
         selectItem(withTag: index)
         guard let selectedItem else { return }
-        let title = shortened(selectedItem.title)
+        let fullTitle = choices[index].title
+        let title = shortened(fullTitle)
         let closed = NSMenuItem(title: selectedItem.image == nil ? title : padded(title), action: nil, keyEquivalent: "")
         closed.image = selectedItem.image
         (cell as? NSPopUpButtonCell)?.menuItem = closed
-        toolTip = title == selectedItem.title ? nil : selectedItem.title
+        toolTip = title == fullTitle ? nil : fullTitle
     }
 
-    override func accessibilityValue() -> Any? { titleOfSelectedItem }
+    // An item's own title also holds the mark of a type that is not installed.
+    override func accessibilityValue() -> Any? {
+        choices.indices.contains(selectedTag()) ? choices[selectedTag()].title : nil
+    }
 
     private func fits(_ title: String) -> Bool {
         (title as NSString).size(withAttributes: [.font: font ?? .systemFont(ofSize: 13)]).width <= titleWidth

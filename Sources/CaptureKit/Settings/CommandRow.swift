@@ -189,9 +189,11 @@ final class ResultImageView: NSView {
         clipsToBounds = false
         layer?.contentsGravity = .resize
         layer?.minificationFilter = .trilinear
-        layer?.shadowOpacity = 0.25
-        layer?.shadowRadius = 2
-        layer?.shadowOffset = CGSize(width: 0, height: -1)
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(0.3)
+        shadow.shadowBlurRadius = 4
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        self.shadow = shadow
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("Result")
