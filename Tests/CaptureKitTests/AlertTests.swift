@@ -262,10 +262,10 @@ final class AlertTests {
 
     @Test func alertsWaitForARegionCaptureToEnd() throws {
         try openPreview(at: 1).timeRanOut()
-        coordinator.captureBegan()
+        let shot = coordinator.captureBegan()
         exports.finish(Self.diskFull)
         #expect(presenter.shown.isEmpty)
-        coordinator.captureEnded(with: nil, toClipboard: false)
+        coordinator.captureEnded(shot, with: nil, toClipboard: false)
         #expect(presenter.shown == [Self.saveFailed])
     }
 
@@ -359,10 +359,10 @@ final class AlertTests {
 
     @Test func quittingDuringARegionCaptureAsksOnceItEnds() throws {
         try openPreview(at: 1)
-        coordinator.captureBegan()
+        let shot = coordinator.captureBegan()
         #expect(!quit())
         #expect(presenter.shown.isEmpty && replies.isEmpty)
-        coordinator.captureEnded(with: makeCapture(at: 2), toClipboard: false)
+        coordinator.captureEnded(shot, with: makeCapture(at: 2), toClipboard: false)
         #expect(exports.dates == [1] && presenter.shown.isEmpty)
         exports.finish()
         #expect(presenter.shown == [.unsaved])
@@ -372,10 +372,10 @@ final class AlertTests {
     }
 
     @Test func quittingWaitsForAScreenshotBeingTaken() throws {
-        coordinator.captureBegan()
+        let shot = coordinator.captureBegan()
         #expect(!quit())
         #expect(replies.isEmpty)
-        coordinator.captureEnded(with: makeCapture(at: 9), toClipboard: false)
+        coordinator.captureEnded(shot, with: makeCapture(at: 9), toClipboard: false)
         #expect(presenter.shown == [.unsaved] && replies.isEmpty)
         presenter.answer(.keep)
         exports.finish()
@@ -384,14 +384,14 @@ final class AlertTests {
 
     @Test func quittingWaitsForAPickedWindowButNotForASelection() {
         let session = RegionSession(displays: [], date: Date()) { _ in }
-        coordinator.captureBegan()
+        let shot = coordinator.captureBegan()
         #expect(!quit())
         coordinator.beginSelecting(in: session)
         #expect(replies == [true])
         #expect(quit())
         session.cancel()
         #expect(!quit())
-        coordinator.captureEnded(with: nil, toClipboard: false)
+        coordinator.captureEnded(shot, with: nil, toClipboard: false)
         #expect(replies == [true, true])
     }
 
@@ -412,6 +412,65 @@ final class AlertTests {
         exports.finish(Self.diskFull)
         presenter.answer(.keep)
         #expect(coordinator.previews.map { date(of: $0) } == [3, 4])
+    }
+
+    private func makeImpatientCoordinator() -> Coordinator {
+        Coordinator(
+            store: store, export: { [exports] set, _, onFinish in
+                exports.sets.append(set)
+                exports.pending.append(onFinish)
+            },
+            alerts: presenter, grabLimit: 0.05, present: { _ in }
+        )
+    }
+
+    private func wait(until isDone: () -> Bool) async throws {
+        for _ in 0..<100 where !isDone() { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    @Test func aStuckScreenshotStopsHoldingUpAQuit() async throws {
+        let coordinator = makeImpatientCoordinator()
+        _ = coordinator.captureBegan()
+        #expect(!coordinator.prepareToQuit { self.replies.append($0) })
+        #expect(replies.isEmpty)
+        try await wait { !replies.isEmpty }
+        #expect(replies == [true])
+    }
+
+    @Test func aQuitStillAsksAboutPreviewsAfterGivingUpOnAStuckScreenshot() async throws {
+        let coordinator = makeImpatientCoordinator()
+        coordinator.deliver(makeCapture(at: 1), toClipboard: false)
+        let stuck = coordinator.captureBegan()
+        #expect(!coordinator.prepareToQuit { self.replies.append($0) })
+        try await wait { !presenter.shown.isEmpty }
+        #expect(presenter.shown == [.unsaved] && replies.isEmpty)
+        presenter.answer(.keep)
+        exports.finish(Self.diskFull)
+        presenter.answer(.discard)
+        #expect(replies == [false])
+
+        let next = coordinator.captureBegan()
+        coordinator.captureEnded(stuck, with: makeCapture(at: 2), toClipboard: false)
+        #expect(coordinator.previews.map { date(of: $0) } == [2])
+        #expect(!coordinator.prepareToQuit { self.replies.append($0) })
+        #expect(presenter.shown.count == 2)
+        coordinator.captureEnded(next, with: nil, toClipboard: false)
+        #expect(presenter.shown.count == 3)
+    }
+
+    @Test func aStuckWindowPickedDuringAQuitStopsHoldingItUp() async throws {
+        let coordinator = makeImpatientCoordinator()
+        let session = RegionSession(displays: [], date: Date()) { _ in }
+        coordinator.deliver(makeCapture(), toClipboard: false)
+        _ = coordinator.captureBegan()
+        coordinator.beginSelecting(in: session)
+        #expect(!coordinator.prepareToQuit { self.replies.append($0) })
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(presenter.shown.isEmpty)
+        session.cancel()
+        session.onPick?()
+        try await wait { !presenter.shown.isEmpty }
+        #expect(presenter.shown == [.unsaved])
     }
 
     @Test func keepingAFailedSaveWhileQuittingCancelsTheQuit() throws {

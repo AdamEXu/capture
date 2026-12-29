@@ -36,23 +36,28 @@ final class Coordinator {
     private let export: Exporter
     private let present: @MainActor (PreviewPanel) -> Void
     private let alerts: AlertQueue
-    private var busy = false
+    private var currentCapture: Int?
+    private var lastCapture = 0
     private var session: RegionSession?
     private(set) var result: PreviewPanel?
     private(set) var previews: [PreviewPanel] = []
     private var exportsInFlight = 0
     private var quitReply: ((Bool) -> Void)?
     private var generation = 0
+    private let grabLimit: TimeInterval
+    private var grabTimer: Timer?
 
     init(
         store: SettingsStore = .shared,
         export: @escaping Exporter = ImageExport.perform,
         alerts: AlertPresenter = ModalAlertPresenter(),
+        grabLimit: TimeInterval = 5,
         present: @escaping @MainActor (PreviewPanel) -> Void = { $0.show() }
     ) {
         self.store = store
         self.export = export
         self.alerts = AlertQueue(presenter: alerts)
+        self.grabLimit = grabLimit
         self.present = present
         self.alerts.onChange = { [weak self] in self?.updateHolds() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -63,49 +68,56 @@ final class Coordinator {
     func start(region: Bool, toClipboard: Bool, triggeredAt: TimeInterval) {
         // Windows behind a modal alert get no clicks, so a region overlay opened now could not be used.
         guard !alerts.isPresenting else { return alerts.bringToFront() }
-        guard !busy, quitReply == nil else { return }
+        guard currentCapture == nil, quitReply == nil else { return }
         let screens = region ? NSScreen.screens : NSScreen.underCursor.map { [$0] } ?? []
         guard !screens.isEmpty else { return }
-        captureBegan()
+        let id = captureBegan()
         ImageExport.purgeDragFiles(olderThan: 600)
         let date = Date()
         let generation = generation
         Task { @MainActor in
             let frozen = await ScreenGrabber.freeze(screens)
-            guard !region || generation == self.generation else { return captureEnded(with: nil, toClipboard: toClipboard) }
+            guard !region || (generation == self.generation && id == currentCapture) else { return captureEnded(id, with: nil, toClipboard: toClipboard) }
             guard let first = frozen.first else {
                 Logger.capture.error("Screen capture returned no images")
-                return captureEnded(with: nil, toClipboard: toClipboard)
+                return captureEnded(id, with: nil, toClipboard: toClipboard)
             }
             if region {
                 let session = RegionSession(displays: frozen, date: date) { capture in
-                    self.session = nil
-                    self.captureEnded(with: capture, toClipboard: toClipboard)
+                    self.captureEnded(id, with: capture, toClipboard: toClipboard)
                 }
                 beginSelecting(in: session)
             } else {
-                captureEnded(with: Capture(image: first.image, scale: first.scale, screen: first.screen, date: date), toClipboard: toClipboard)
+                captureEnded(id, with: Capture(image: first.image, scale: first.scale, screen: first.screen, date: date), toClipboard: toClipboard)
             }
             let elapsed = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
             Logger.capture.info("\(region ? "overlay" : "screen capture", privacy: .public) ready \(elapsed, format: .fixed(precision: 1), privacy: .public) ms after trigger")
         }
     }
 
-    func captureBegan() {
-        busy = true
+    func captureBegan() -> Int {
+        lastCapture += 1
+        currentCapture = lastCapture
         alerts.isHeld = true
+        return lastCapture
     }
 
     func beginSelecting(in session: RegionSession) {
         self.session = session
+        session.onPick = { [weak self] in self?.limitGrab() }
         session.show()
         continueQuit()
     }
 
-    func captureEnded(with capture: Capture?, toClipboard: Bool) {
-        busy = false
+    // A capture a quit gave up on can still end, even after the quit was cancelled and another capture began.
+    func captureEnded(_ id: Int, with capture: Capture?, toClipboard: Bool) {
+        let isCurrent = id == currentCapture
+        if isCurrent {
+            currentCapture = nil
+            session = nil
+        }
         if let capture { deliver(capture, toClipboard: toClipboard) }
-        alerts.isHeld = false
+        if isCurrent { alerts.isHeld = false }
         continueQuit()
     }
 
@@ -127,6 +139,7 @@ final class Coordinator {
         guard exportsInFlight > 0 || isGrabbing || !alerts.isIdle || unhandledPreview != nil else { return true }
         quitReply = reply
         updateHolds()
+        limitGrab()
         continueQuit()
         return false
     }
@@ -136,7 +149,26 @@ final class Coordinator {
     }
 
     // An overlay still waiting for a selection holds no screenshot yet.
-    private var isGrabbing: Bool { busy && session?.isSelecting != true }
+    private var isGrabbing: Bool { currentCapture != nil && session?.isSelecting != true }
+
+    private func limitGrab() {
+        guard quitReply != nil, isGrabbing else { return }
+        grabTimer?.invalidate()
+        let timer = Timer(timeInterval: grabLimit, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.giveUpOnGrab() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        grabTimer = timer
+    }
+
+    private func giveUpOnGrab() {
+        guard quitReply != nil, isGrabbing else { return }
+        Logger.capture.error("Quitting without a screenshot that took too long")
+        currentCapture = nil
+        session = nil
+        alerts.isHeld = false
+        continueQuit()
+    }
 
     // An alert keeps clicks from every preview, so none may time out behind it.
     private func updateHolds() {
@@ -147,7 +179,7 @@ final class Coordinator {
     private func continueQuit() {
         guard quitReply != nil, exportsInFlight == 0, !isGrabbing, alerts.isIdle else { return }
         guard let preview = unhandledPreview else { return finishQuit(true) }
-        guard !busy else { return }
+        guard currentCapture == nil else { return }
         alerts.ask(.unsaved) { choice in
             switch choice {
             case .keep: preview.saveBeforeQuit()
@@ -160,6 +192,7 @@ final class Coordinator {
     private func finishQuit(_ quits: Bool) {
         guard let reply = quitReply else { return }
         quitReply = nil
+        grabTimer?.invalidate()
         updateHolds()
         reply(quits)
     }

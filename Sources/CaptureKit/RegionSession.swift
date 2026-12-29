@@ -13,6 +13,7 @@ final class RegionSession: OverlayViewDelegate {
     private var windows: [PickableWindow]?
     private var mode = OverlayView.Mode.region
     private var finished = false
+    var onPick: (() -> Void)?
 
     init(displays: [FrozenDisplay], date: Date, completion: @escaping (Capture?) -> Void) {
         self.date = date
@@ -99,6 +100,7 @@ final class RegionSession: OverlayViewDelegate {
         finished = true
         let screen = view.frozen.screen
         tearDown()
+        onPick?()
         Task { @MainActor in
             let shot = await ScreenGrabber.window(window.id)
             completion(shot.map { Capture(image: $0.image, scale: $0.scale, screen: screen, date: date) })
