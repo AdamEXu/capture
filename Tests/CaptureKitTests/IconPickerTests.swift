@@ -258,11 +258,10 @@ final class IconPickerTests {
         #expect(picker.emptyLabel.isHidden && !picker.categoryPopUp.isHidden)
     }
 
-    private func largePicker() async throws -> IconPickerViewController {
+    private func writeLargeCatalogue() throws -> URL {
         let (first, second) = ((0..<200).map { "a\($0)" }, (0..<200).map { "b\($0)" })
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let files: [String: Any] = [
             "symbol_order.plist": ["star", "trash"] + first + second,
             "categories.plist": [["key": "nature"], ["key": "weather"]],
@@ -274,6 +273,12 @@ final class IconPickerTests {
             try PropertyListSerialization.data(fromPropertyList: content, format: .binary, options: 0)
                 .write(to: directory.appendingPathComponent(name))
         }
+        return directory
+    }
+
+    private func largePicker() async throws -> IconPickerViewController {
+        let directory = try writeLargeCatalogue()
+        defer { try? FileManager.default.removeItem(at: directory) }
         let library = SymbolLibrary(directory: directory)
         for _ in 0..<200 where library.isLoading { try await Task.sleep(for: .milliseconds(10)) }
         let picker = IconPickerViewController(symbolName: "trash", library: library, onChange: { _ in }, onDone: {})
@@ -294,6 +299,23 @@ final class IconPickerTests {
         #expect(picker.cursor == IndexPath(item: 0, section: 2) && picker.nameLabel.stringValue == "b0")
         press(#selector(NSResponder.moveDown), in: picker)
         #expect(picker.cursor == IndexPath(item: SymbolGrid.columns, section: 2))
+    }
+
+    @Test func theCursorStaysWhenTheCatalogueLoads() async throws {
+        let directory = try writeLargeCatalogue()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = SymbolLibrary(directory: directory)
+        let picker = IconPickerViewController(
+            symbolName: "trash", library: library, onChange: { self.changes.append($0) }, onDone: {}
+        )
+        _ = picker.view
+        try #require(library.isLoading)
+        for _ in 0..<40 where picker.nameLabel.stringValue != "star" { press(#selector(NSResponder.moveLeft), in: picker) }
+        for _ in 0..<40 where picker.nameLabel.stringValue != "star" { press(#selector(NSResponder.moveRight), in: picker) }
+        for _ in 0..<200 where picker.sections.count == 1 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(picker.sections.count == 4)
+        press(#selector(NSResponder.insertNewline), in: picker)
+        #expect(changes == ["star"])
     }
 
     @Test func arrowsStartFromWhatIsInView() async throws {

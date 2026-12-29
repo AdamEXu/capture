@@ -64,9 +64,9 @@ final class IconPickerViewController: NSViewController {
         if isSearching {
             showResults()
         } else {
-            let (path, origin) = (cursor, scrollView.contentView.bounds.origin)
+            let (pointed, origin) = (showsCursor ? cursor.map(name) : nil, scrollView.contentView.bounds.origin)
             showBrowsing()
-            if showsCursor, let path { moveCursor(to: path) }
+            if let pointed, let path = path(of: catalogue.canonicalName(pointed)) { moveCursor(to: path) }
             scroll(to: origin.y)
         }
     }
