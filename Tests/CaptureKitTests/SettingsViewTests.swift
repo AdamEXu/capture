@@ -22,15 +22,24 @@ struct SettingsViewTests {
 
     @Test func closedMenusShowIconsWithTheirTitlesInLine() throws {
         var settings = CaptureSettings()
-        settings.customActions[0].name = "A name that is much too long for a pop-up"
-        settings.corners.topLeft = CustomAction.saveAndCopy.actionID
+        let long = CustomAction(name: "A name that is much too long for a pop-up")
+        let cut = CustomAction(name: "Copy and Discard")
+        settings.customActions += [long, cut]
+        settings.corners = CornerActions(topLeft: long.actionID, topRight: nil, bottomLeft: .save, bottomRight: cut.actionID)
         let view = GeneralView(settings: settings) { _ in }
         let corners = view.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<ActionID?> }
-        let closed = try corners.map { try #require(($0.cell as? NSPopUpButtonCell)?.menuItem) }
-        #expect(Set(closed.map { $0.image?.size.width }).count == 1)
-        #expect(closed.contains { $0.title == "None" } && closed.contains { $0.title.hasSuffix("…") })
-        let long = try #require(corners.first { $0.accessibilityLabel() == "Top left corner" })
-        #expect(long.accessibilityValue() as? String == settings.customActions[0].name)
+        let closed = try corners.map { try #require($0.cell as? NSPopUpButtonCell) }
+        let shown = Set(closed.compactMap { $0.menuItem?.title.trimmingCharacters(in: .whitespaces) })
+        #expect(shown.isSuperset(of: ["None", "Save", "Copy and Discard"]) && shown.contains { $0.hasSuffix("…") })
+
+        let bounds = NSRect(x: 0, y: 0, width: SettingsCard.popUpWidth, height: 24)
+        for edges in [closed.map { $0.imageRect(forBounds: bounds).minX }, closed.map { $0.titleRect(forBounds: bounds).minX }] {
+            #expect(try #require(edges.max()) - #require(edges.min()) <= 0.5)
+        }
+        let first = try #require(corners.first { $0.accessibilityLabel() == "Top left corner" })
+        #expect(first.accessibilityValue() as? String == long.name && first.toolTip == long.name)
+        #expect(corners.filter { $0.toolTip == nil }.count == 3)
+        #expect(corners.contains { $0.accessibilityValue() as? String == "None" })
     }
 
     @Test func menusFollowEditedActions() throws {

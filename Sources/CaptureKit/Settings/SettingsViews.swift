@@ -280,7 +280,7 @@ final class TimingCard: SettingsCard {
 class SettingsCard: NSView {
     static let inset: CGFloat = 17
     static let rowHeight: CGFloat = 45
-    static let popUpWidth: CGFloat = 157
+    static let popUpWidth: CGFloat = 164
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -343,7 +343,7 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
         didSet { fillMenu() }
     }
     private let onChange: (Value) -> Void
-    private let longestTitle: CGFloat = 91
+    private let titleWidth: CGFloat = 108
 
     init(groups: [[Choice]], onChange: @escaping (Value) -> Void) {
         self.groups = groups
@@ -379,23 +379,32 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
         guard let index = choices.firstIndex(where: { $0.value == value }) else { return }
         selectItem(withTag: index)
         guard let selectedItem else { return }
-        let title = NSMenuItem(title: shortened(selectedItem.title), action: nil, keyEquivalent: "")
-        title.image = selectedItem.image
-        (cell as? NSPopUpButtonCell)?.menuItem = title
-        toolTip = title.title == selectedItem.title ? nil : selectedItem.title
+        let title = shortened(selectedItem.title)
+        let closed = NSMenuItem(title: selectedItem.image == nil ? title : padded(title), action: nil, keyEquivalent: "")
+        closed.image = selectedItem.image
+        (cell as? NSPopUpButtonCell)?.menuItem = closed
+        toolTip = title == selectedItem.title ? nil : selectedItem.title
     }
 
     override func accessibilityValue() -> Any? { titleOfSelectedItem }
 
-    // AppKit makes room for a long title by moving the icon and the text to the left, out of line with the other pop-ups.
+    private func fits(_ title: String) -> Bool {
+        (title as NSString).size(withAttributes: [.font: font ?? .systemFont(ofSize: 13)]).width <= titleWidth
+    }
+
     private func shortened(_ title: String) -> String {
-        func fits(_ text: String) -> Bool {
-            (text as NSString).size(withAttributes: [.font: font ?? .systemFont(ofSize: 13)]).width <= longestTitle
-        }
         guard !fits(title) else { return title }
         var start = title.prefix(40)
         while !start.isEmpty, !fits(start + "…") { start.removeLast() }
         return start.trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    // AppKit makes room for a long title by moving the icon and the text to the left. With hair spaces filling up the
+    // short titles, every pop-up moves them by the same amount and they stay in line.
+    private func padded(_ title: String) -> String {
+        var title = title
+        while fits(title + "\u{200A}") { title += "\u{200A}" }
+        return title
     }
 
     @objc private func choose() {
