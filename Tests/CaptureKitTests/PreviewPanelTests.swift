@@ -61,6 +61,23 @@ final class PreviewPanelTests {
         #expect(log.closes == 0)
     }
 
+    @Test func draggingFollowsTheDefaultSavingSettings() throws {
+        let panel = try makePanel(width: 200, height: 120)
+        store.update { $0.saving.name = NameTemplate("first") }
+        let dragItem = try #require(panel.view.thumbnail.dragItem)
+        let first = try #require(dragItem())
+        store.update {
+            $0.saving.name = NameTemplate("second")
+            $0.saving.choose(.jpeg)
+        }
+        let second = try #require(dragItem())
+        let urls = [first, second].compactMap { $0.string(forType: .fileURL).flatMap(URL.init) }
+        defer { urls.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) } }
+        #expect(urls.map(\.lastPathComponent) == ["first.png", "second.jpg"])
+        #expect(first.data(forType: .png) != nil && second.data(forType: .png) == nil)
+        #expect(second.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil)
+    }
+
     @Test func aFailedSaveCanBeRetried() throws {
         let panel = try makePanel()
         panel.perform(.save)
