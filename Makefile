@@ -13,6 +13,8 @@ SWIFT_BUILD := swift build -c release --arch arm64
 ICON := Support/capture.icon
 ICON_OUT := build/icon
 CARSTRIP := build/tools/carstrip
+BENCH := build/tools/bench
+BENCH_CSV := Support/bench.csv
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 INSTALLED := /Applications/$(NAME).app
 
@@ -24,7 +26,7 @@ endef
 # A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc signatures change every build.
 SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $$2; exit}'),-)
 
-.PHONY: all app test run stop install zip clean
+.PHONY: all app test bench run stop install zip clean
 
 all: app
 
@@ -58,6 +60,13 @@ app: $(CARSTRIP)
 
 test:
 	swift test --arch arm64
+
+$(BENCH): Support/bench.swift
+	mkdir -p $(@D)
+	swiftc -O -o $@ $<
+
+bench: app $(BENCH)
+	$(BENCH) $(APP) "$$(git describe --always --dirty)" $(BENCH_CSV)
 
 zip: app
 	rm -f $(ZIP)
