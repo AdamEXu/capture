@@ -1,12 +1,13 @@
 import AppKit
 
 final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    static let height: CGFloat = 216
+    static let smallestHeight = SettingsCard.rowHeight * 2 + SettingsView.spacing + ActionEditor.stepHeight * 4
     private static let listWidth: CGFloat = 214
     private static let newName = "New Action"
 
     let list = ActionListCard()
-    let editor = ActionEditor()
+    let scrollView = NSScrollView()
+    private(set) var editor: ActionEditor!
     let emptyCard = SettingsCard()
     private(set) lazy var picker = IconPicker(symbolName: selected?.symbolName ?? CustomAction.fallbackSymbolName) { [weak self] name in
         self?.edit { $0.symbolName = name }
@@ -15,16 +16,30 @@ final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private(set) var selectedID: String?
     private var actions: [CustomAction]
     private let update: SettingsUpdate
+    private let onHeight: () -> Void
     private var isShowing = false
 
     private var table: NSTableView { list.table }
     private var selected: CustomAction? { actions.first { $0.id == selectedID } }
 
-    init(settings: CaptureSettings, update: @escaping SettingsUpdate) {
+    init(settings: CaptureSettings, tools: SavingTools, estimator: SizeEstimator, update: @escaping SettingsUpdate, onHeight: @escaping () -> Void) {
         actions = settings.customActions
         selectedID = actions.first?.id
         self.update = update
+        self.onHeight = onHeight
         super.init(frame: .zero)
+        editor = ActionEditor(
+            tools: tools, estimator: estimator,
+            updateSaving: { [weak self] change in
+                self?.edit { action in
+                    guard var saving = action.ownSaving else { return }
+                    change(&saving)
+                    action.ownSaving = saving
+                }
+            },
+            onChooseTool: { tool, path in update { $0.toolPaths[tool] = path } },
+            onHeight: { [weak self] in self?.heightDidChange() }
+        )
         layoutCards()
         connect()
         table.reloadData()
@@ -65,11 +80,12 @@ final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         endEditing()
         selectedID = id
         showSelection()
+        editor.scroll(.zero)
     }
 
     // The field's editor would otherwise carry its text and undo history over to the next action.
     private func endEditing() {
-        if editor.nameField.currentEditor() != nil { window?.makeFirstResponder(table) }
+        if let text = window?.firstResponder as? NSTextView, text.isDescendant(of: editor) { window?.makeFirstResponder(table) }
         picker.close()
     }
 
@@ -81,11 +97,27 @@ final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
             table.scrollRowToVisible(row)
         }
         list.removeButton.isEnabled = selected != nil
-        editor.isHidden = selected == nil
+        scrollView.isHidden = selected == nil
         emptyCard.isHidden = selected != nil
-        guard let selected else { return }
+        guard let selected else {
+            editor.command.reset()
+            return onHeight()
+        }
         editor.show(selected)
         picker.symbolName = selected.symbolName
+    }
+
+    var height: CGFloat { selected == nil ? Self.smallestHeight : max(Self.smallestHeight, editor.height) }
+
+    private func heightDidChange() {
+        editor.setFrameSize(NSSize(width: ActionEditor.width + SettingsView.sideInset, height: SettingsView.topInset + editor.height + SettingsView.bottomInset))
+        onHeight()
+    }
+
+    // The cards only scroll when the screen has no room for all of them.
+    func setScrolls(_ scrolls: Bool) {
+        scrollView.hasVerticalScroller = scrolls
+        scrollView.verticalScrollElasticity = scrolls ? .automatic : .none
     }
 
     private func edit(_ change: @escaping (inout CustomAction) -> Void) {
@@ -118,6 +150,21 @@ final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         }
     }
 
+    @objc private func toggleCommand() {
+        let runs = editor.command.checkbox.state == .on
+        edit { $0.runsCommand = runs }
+        if runs, editor.command.field.command.isEmpty { window?.makeFirstResponder(editor.command.field) }
+    }
+
+    @objc private func toggleDefaults() {
+        guard let id = selectedID else { return }
+        let uses = editor.defaultsSwitch.state == .on
+        update { settings in
+            guard let index = settings.customActions.firstIndex(where: { $0.id == id }) else { return }
+            settings.customActions[index].useDefaultSaving(uses, defaults: settings.saving)
+        }
+    }
+
     @objc private func toggleIconPicker() {
         picker.toggle(relativeTo: editor.iconButton)
     }
@@ -147,7 +194,13 @@ final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         table.delegate = self
         list.table.onDelete = { [weak self] in self?.remove() }
         editor.nameField.delegate = self
-        let buttons = [
+        editor.command.field.onChange = { [weak self] in
+            guard let self else { return }
+            let command = editor.command.field.command
+            edit { $0.command = command }
+        }
+        let buttons: [(NSControl, Selector)] = [
+            (editor.command.checkbox, #selector(toggleCommand)), (editor.defaultsSwitch, #selector(toggleDefaults)),
             (list.addButton, #selector(add)), (list.removeButton, #selector(remove)), (editor.iconButton, #selector(toggleIconPicker)),
             (editor.saveBox, #selector(toggleStep)), (editor.copyBox, #selector(toggleStep)), (editor.discardBox, #selector(toggleStep)),
         ]
@@ -162,19 +215,27 @@ final class ActionsView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         label.textColor = .secondaryLabelColor
         label.translatesAutoresizingMaskIntoConstraints = false
         emptyCard.addSubview(label)
-        for view in [list, editor, emptyCard] {
+        scrollView.documentView = editor
+        scrollView.drawsBackground = false
+        scrollView.scrollerStyle = .overlay
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.horizontalScrollElasticity = .none
+        for view in [list, scrollView, emptyCard] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
-            NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: topAnchor, constant: SettingsView.topInset),
-                view.heightAnchor.constraint(equalToConstant: Self.height),
-            ])
         }
-        for view in [editor, emptyCard] {
+        for card in [list, emptyCard] {
+            card.topAnchor.constraint(equalTo: topAnchor, constant: SettingsView.topInset).isActive = true
+            card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -SettingsView.bottomInset).isActive = true
+        }
+        for view in [scrollView, emptyCard] {
             view.leadingAnchor.constraint(equalTo: list.trailingAnchor, constant: SettingsView.spacing).isActive = true
-            view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsView.sideInset).isActive = true
         }
         NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            emptyCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsView.sideInset),
             list.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsView.sideInset),
             list.widthAnchor.constraint(equalToConstant: Self.listWidth),
             label.centerXAnchor.constraint(equalTo: emptyCard.centerXAnchor),
@@ -344,60 +405,82 @@ private final class ActionCell: NSTableCellView {
 }
 
 final class ActionEditor: NSView {
-    private static let stepsHeight = ActionsView.height - SettingsView.spacing - SettingsCard.rowHeight * 2
+    static let width: CGFloat = 454
+    static let stepHeight: CGFloat = 37
 
     let nameField = NSTextField()
     let iconButton = NSButton(title: "", target: nil, action: nil)
     let saveBox = NSButton(checkboxWithTitle: "Save", target: nil, action: nil)
     let copyBox = NSButton(checkboxWithTitle: "Copy", target: nil, action: nil)
     let discardBox = NSButton(checkboxWithTitle: "Discard", target: nil, action: nil)
+    let defaultsSwitch = NSSwitch()
+    private(set) var command: CommandRow!
+    private(set) var saving: SavingControls!
+    private let onHeight: () -> Void
+    private let identity: StackedCard
+    private var steps: StackedCard!
+    private var savingCard: StackedCard!
+    private var shownID: String?
 
-    init() {
-        super.init(frame: .zero)
+    init(
+        tools: SavingTools, estimator: SizeEstimator, updateSaving: @escaping SavingUpdate,
+        onChooseTool: @escaping (ExternalTool, String) -> Void, onHeight: @escaping () -> Void
+    ) {
+        self.onHeight = onHeight
         nameField.usesSingleLineMode = true
         nameField.lineBreakMode = .byTruncatingTail
         nameField.bezelStyle = .roundedBezel
         iconButton.imagePosition = .imageOnly
         iconButton.symbolConfiguration = .init(pointSize: 14, weight: .regular)
         iconButton.imageScaling = .scaleProportionallyDown
+        let nameRow = CardRow("Name"), iconRow = CardRow("Icon")
+        nameRow.placeTrailing(nameField, width: 221)
+        iconRow.placeTrailing(iconButton, width: 48)
+        identity = StackedCard([nameRow, iconRow])
+        super.init(frame: .zero)
 
-        let identity = SettingsCard()
-        let row = SettingsCard.rowHeight
-        identity.addRow(NSTextField(labelWithString: "Name"), nameField, centerY: row / 2)
-        identity.addSeparator(centerY: row)
-        identity.addRow(NSTextField(labelWithString: "Icon"), iconButton, centerY: row * 1.5)
-
-        let steps = SettingsCard()
-        let boxes = [saveBox, copyBox, discardBox]
-        let stepHeight = Self.stepsHeight / CGFloat(boxes.count)
-        for (index, box) in boxes.enumerated() {
-            if index > 0 { steps.addSeparator(centerY: stepHeight * CGFloat(index)) }
-            box.translatesAutoresizingMaskIntoConstraints = false
-            steps.addSubview(box)
-            NSLayoutConstraint.activate([
-                box.leadingAnchor.constraint(equalTo: steps.leadingAnchor, constant: SettingsCard.inset),
-                box.centerYAnchor.constraint(equalTo: steps.topAnchor, constant: stepHeight * (CGFloat(index) + 0.5)),
-            ])
+        command = CommandRow { [weak self] in
+            self?.arrange()
+            self?.command.scrollToVisible(self?.command.bounds ?? .zero)
         }
-        for card in [identity, steps] {
+        steps = StackedCard([command] + [saveBox, copyBox, discardBox].map { box in
+            let row = CardRow(height: Self.stepHeight)
+            row.place(box, centerY: Self.stepHeight / 2)
+            box.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: SettingsCard.inset).isActive = true
+            return row
+        })
+        saving = SavingControls(
+            widths: .init(name: 261, slider: 144), tools: tools, estimator: estimator,
+            update: updateSaving, onChooseTool: onChooseTool, onLayout: { [weak self] in self?.arrange() }
+        )
+        let switchRow = CardRow("Use default saving settings")
+        switchRow.placeTrailing(defaultsSwitch)
+        savingCard = StackedCard([switchRow] + saving.fileRows + saving.imageRows)
+
+        var top = topAnchor
+        var gap = SettingsView.topInset
+        for card in cards {
             card.translatesAutoresizingMaskIntoConstraints = false
             addSubview(card)
             NSLayoutConstraint.activate([
                 card.leadingAnchor.constraint(equalTo: leadingAnchor),
-                card.trailingAnchor.constraint(equalTo: trailingAnchor),
+                card.widthAnchor.constraint(equalToConstant: Self.width),
+                card.topAnchor.constraint(equalTo: top, constant: gap),
             ])
+            (top, gap) = (card.bottomAnchor, SettingsView.spacing)
         }
-        NSLayoutConstraint.activate([
-            identity.topAnchor.constraint(equalTo: topAnchor),
-            identity.heightAnchor.constraint(equalToConstant: row * 2),
-            steps.bottomAnchor.constraint(equalTo: bottomAnchor),
-            steps.heightAnchor.constraint(equalToConstant: Self.stepsHeight),
-            nameField.widthAnchor.constraint(equalToConstant: 221),
-            iconButton.widthAnchor.constraint(equalToConstant: 48),
-        ])
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    private var cards: [StackedCard] { [identity, steps, savingCard] }
+
+    var height: CGFloat {
+        let shown = cards.filter { !$0.isHidden }
+        return shown.map(\.height).reduce(0, +) + SettingsView.spacing * CGFloat(shown.count - 1)
+    }
 
     func show(_ action: CustomAction) {
         // Setting the text again would move the cursor of someone typing.
@@ -407,5 +490,18 @@ final class ActionEditor: NSView {
         saveBox.state = action.saves ? .on : .off
         copyBox.state = action.copies ? .on : .off
         discardBox.state = action.discards ? .on : .off
+        command.show(action, isNew: action.id != shownID)
+        shownID = action.id
+
+        let exports = PreviewAction(action).exports
+        defaultsSwitch.state = action.usesDefaultSaving ? .on : .off
+        savingCard.isHidden = exports.isEmpty
+        saving.show(action.ownSaving ?? SavingSettings(), for: action.usesDefaultSaving ? [] : exports)
+        arrange()
+    }
+
+    private func arrange() {
+        cards.forEach { $0.arrange() }
+        onHeight()
     }
 }

@@ -111,6 +111,12 @@ struct PreviewAction: Equatable, Sendable {
     }
 
     @MainActor
+    static func menuImage(_ symbolName: String) -> NSImage? {
+        NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular)).map(fitted)
+    }
+
+    @MainActor
     static let blankMenuImage = NSImage(size: menuImageSize)
     private static let menuImageSize = NSSize(width: 17, height: 16)
 

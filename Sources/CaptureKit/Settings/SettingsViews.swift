@@ -1,12 +1,13 @@
 import AppKit
 
 enum SettingsTab: String, CaseIterable {
-    case general, actions
+    case general, actions, saving
 
     var title: String {
         switch self {
         case .general: "General"
         case .actions: "Actions"
+        case .saving: "Saving"
         }
     }
 
@@ -14,6 +15,7 @@ enum SettingsTab: String, CaseIterable {
         switch self {
         case .general: "gearshape"
         case .actions: "bolt"
+        case .saving: "square.and.arrow.down"
         }
     }
 }
@@ -27,42 +29,68 @@ final class SettingsView: NSView {
 
     let general: GeneralView
     private(set) lazy var actions = {
+        let view = ActionsView(settings: settings, tools: tools, estimator: estimator, update: update) { [weak self] in
+            if self?.hasActions == true { self?.onHeight(.actions) }
+        }
         hasActions = true
-        return ActionsView(settings: settings, update: update)
+        return view
     }()
+    private(set) lazy var saving = {
+        let view = SavingView(settings: settings, tools: tools, estimator: estimator, update: update) { [weak self] in
+            if self?.hasSaving == true { self?.onHeight(.saving) }
+        }
+        hasSaving = true
+        return view
+    }()
+    var onHeight: (SettingsTab) -> Void = { _ in }
     private var hasActions = false
+    private var hasSaving = false
     private var settings: CaptureSettings
+    private let tools: SavingTools
+    private let estimator: SizeEstimator
     private let update: SettingsUpdate
 
-    init(settings: CaptureSettings, update: @escaping SettingsUpdate) {
+    init(settings: CaptureSettings, tools: SavingTools = SavingTools(), update: @escaping SettingsUpdate) {
         self.settings = settings
+        self.tools = tools
         self.update = update
+        estimator = SizeEstimator(encoder: tools.encoder)
         general = GeneralView(settings: settings, update: update)
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 0))
     }
 
     required init?(coder: NSCoder) { nil }
 
-    static func height(of tab: SettingsTab, compact: Bool) -> CGFloat {
-        let content = switch tab {
-        case .general: GeneralView.height(compact: compact)
-        case .actions: ActionsView.height
+    static func generalHeight(compact: Bool) -> CGFloat {
+        topInset + GeneralView.height(compact: compact) + bottomInset
+    }
+
+    func height(of tab: SettingsTab, compact: Bool) -> CGFloat {
+        switch tab {
+        case .general: Self.generalHeight(compact: compact)
+        case .actions: Self.topInset + actions.height + Self.bottomInset
+        case .saving: Self.topInset + saving.height + Self.bottomInset
         }
-        return topInset + content + bottomInset
     }
 
     func pane(for tab: SettingsTab) -> NSView {
         switch tab {
         case .general: general
         case .actions: actions
+        case .saving: saving
         }
     }
 
     // The pane keeps its place below the tabs while the window changes height around it.
     func show(_ tab: SettingsTab, height: CGFloat) {
         let pane = pane(for: tab)
-        pane.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
-        pane.autoresizingMask = [.width, .minYMargin]
+        if tab == .actions {
+            pane.frame = bounds
+            pane.autoresizingMask = [.width, .height]
+        } else {
+            pane.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+            pane.autoresizingMask = [.width, .minYMargin]
+        }
         subviews.filter { $0 !== pane }.forEach { $0.removeFromSuperview() }
         if pane.superview == nil { addSubview(pane) }
     }
@@ -80,6 +108,7 @@ final class SettingsView: NSView {
         self.settings = settings
         general.show(settings)
         if hasActions { actions.show(settings) }
+        if hasSaving { saving.show(settings) }
     }
 }
 

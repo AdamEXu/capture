@@ -85,9 +85,9 @@ final class ActionsViewTests {
         defer { window.close() }
         view.list.removeButton.performClick(nil)
         #expect(names.isEmpty && view.selectedID == nil)
-        #expect(!view.emptyCard.isHidden && view.editor.isHidden && !view.list.removeButton.isEnabled)
+        #expect(!view.emptyCard.isHidden && view.scrollView.isHidden && !view.list.removeButton.isEnabled)
         view.list.addButton.performClick(nil)
-        #expect(view.emptyCard.isHidden && !view.editor.isHidden && view.list.removeButton.isEnabled)
+        #expect(view.emptyCard.isHidden && !view.scrollView.isHidden && view.list.removeButton.isEnabled)
     }
 
     @Test func editsReachOnlyTheSelectedAction() {
