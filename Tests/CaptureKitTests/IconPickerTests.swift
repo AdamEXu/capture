@@ -6,10 +6,10 @@ struct SymbolSearchTests {
     private let catalogue = SymbolCatalogue(
         names: [
             "arrow.up.trash", "bookmark", "card", "cart", "cart.fill", "character.book.closed", "character.book.closed.he",
-            "delete.left", "document.on.document", "minus", "music.note", "trash", "trash.fill", "trash.slash",
-            "tray.and.arrow.down",
+            "delete.left", "document.on.clipboard", "document.on.document", "externaldrive", "homepod", "house", "minus", "music.note", "trash", "trash.fill", "trash.slash",
+            "square.and.arrow.down", "square.and.arrow.down.fill", "tray.and.arrow.down",
         ],
-        keywords: ["minus": ["delete", "take away"]],
+        keywords: ["bookmark": ["save"], "document.on.clipboard": ["tray"], "minus": ["delete", "take away"]],
         aliases: ["doc.on.doc": "document.on.document"]
     )
 
@@ -21,9 +21,25 @@ struct SymbolSearchTests {
         #expect(results("book") == ["bookmark", "character.book.closed"])
     }
 
-    @Test func keywordsComeAfterNames() {
-        #expect(results("delete") == ["delete.left", "trash", "minus", "trash.fill"])
+    @Test func synonymsComeFirstInTheirOwnOrder() {
+        #expect(results("delete") == ["trash", "trash.fill", "delete.left", "minus"])
+        #expect(results("save") == [
+            "square.and.arrow.down", "tray.and.arrow.down", "externaldrive", "square.and.arrow.down.fill", "bookmark",
+        ])
+        #expect(results("sav").first == "square.and.arrow.down")
+        #expect(results("copy") == ["document.on.document", "document.on.clipboard"])
+    }
+
+    @Test func aWholeKeywordBeatsTheStartOfAName() {
+        #expect(results("home") == ["house", "homepod"])
         #expect(results("away") == ["minus"])
+        #expect(results("tray") == ["tray.and.arrow.down", "document.on.clipboard"])
+    }
+
+    @Test func pluralsFindTheSingular() {
+        #expect(results("bookmarks") == ["bookmark"])
+        #expect(results("music notes") == ["music.note"])
+        #expect(results("ss").isEmpty && results("s").count > 1)
     }
 
     @Test func spacesAndCaseDoNotMatter() {
@@ -35,7 +51,7 @@ struct SymbolSearchTests {
     @Test func variantsAndOldNamesNeedTheExactName() {
         #expect(!results("character").contains("character.book.closed.he"))
         #expect(results("character.book.closed.he").first == "character.book.closed.he")
-        #expect(results("doc.on.doc") == ["document.on.document"])
+        #expect(results("doc.on.doc").first == "document.on.document")
     }
 
     @Test func aNameTheCatalogueLacksIsLookedUp() {
@@ -86,6 +102,28 @@ struct SymbolCatalogueTests {
         #expect(catalogue.categories.map(\.title) == ["Suggested"])
         #expect(SymbolSearch("delete").results(in: catalogue).first == "trash")
         #expect(SymbolSearch("hare").results(in: catalogue) { $0 == "hare" } == ["hare"])
+    }
+
+    @Test func everydayWordsFindTheObviousSymbolFirst() {
+        let catalogue = SymbolCatalogue.load()
+        guard catalogue.isComplete else { return }
+        for (word, name) in [
+            "save": "square.and.arrow.down", "copy": "document.on.document", "screenshot": "camera.viewfinder",
+            "home": "house", "file": "document", "tick": "checkmark", "time": "clock",
+            "lightning": "bolt", "photos": "photo", "images": "photo", "share": "square.and.arrow.up",
+        ] {
+            #expect(SymbolSearch(word).results(in: catalogue).first == name, "\(word)")
+        }
+    }
+
+    @Test func everySynonymLeadsToARealSymbolAndIsListedOnce() {
+        let words = SymbolCatalogue.synonyms.keys.flatMap { $0.split(separator: " ") }
+        #expect(Set(words).count == words.count)
+        let catalogue = SymbolCatalogue.load()
+        guard catalogue.isComplete else { return }
+        for name in SymbolCatalogue.synonyms.values.flatMap({ $0.split(separator: " ").map(String.init) }) {
+            #expect(catalogue.contains(name), "\(name)")
+        }
     }
 
     @Test func everythingThisSystemOffersCanBeDrawn() {

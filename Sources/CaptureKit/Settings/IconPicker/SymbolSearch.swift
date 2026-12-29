@@ -1,10 +1,10 @@
 import Foundation
 
 struct SymbolSearch {
-    enum Match: Int, Comparable {
-        case exact, prefix, partialPrefix, words, wordPrefixes, keywords, keywordPrefixes, substring
-
-        static func < (a: Match, b: Match) -> Bool { a.rawValue < b.rawValue }
+    enum Match: Comparable {
+        // The number is the symbol's place among those the synonym finds.
+        case exact, synonym(Int), prefix, keywords, partialPrefix, words, wordPrefixes, synonymPrefixes(Int)
+        case oldWords, keywordPrefixes, oldWordPrefixes, substring
     }
 
     let words: [String]
@@ -39,35 +39,36 @@ struct SymbolSearch {
         if !catalogue.contains(exact), names.isEmpty || !catalogue.isComplete, isDrawable(exact) {
             return [exact] + names
         }
+        if names.isEmpty, let singular { return singular.results(in: catalogue) }
         return names
     }
 
+    private var singular: SymbolSearch? {
+        let words = words.map { $0.count > 3 && $0.hasSuffix("s") && !$0.hasSuffix("ss") ? String($0.dropLast()) : $0 }
+        return words == self.words ? nil : SymbolSearch(words.joined(separator: " "))
+    }
+
     func match(_ symbol: SymbolCatalogue.Symbol) -> Match? {
-        if symbol.name.hasPrefix(name) {
-            if symbol.name.utf8.count == name.utf8.count { return .exact }
-            let next = symbol.name.utf8[symbol.name.utf8.index(symbol.name.startIndex, offsetBy: name.utf8.count)]
-            return next == UInt8(ascii: ".") ? .prefix : .partialPrefix
-        }
-        var weakest = Match.words
+        if symbol.name == name { return .exact }
+        var weakest = Match.exact
         for word in words {
             guard let match = Self.match(word, in: symbol) else { return nil }
             weakest = max(weakest, match)
         }
-        return weakest
+        guard symbol.name.hasPrefix(name) else { return weakest }
+        let next = symbol.name.utf8[symbol.name.utf8.index(symbol.name.startIndex, offsetBy: name.utf8.count)]
+        return min(weakest, next == UInt8(ascii: ".") ? .prefix : .partialPrefix)
     }
 
     private static func match(_ word: String, in symbol: SymbolCatalogue.Symbol) -> Match? {
-        var best: Match?
-        for candidate in symbol.words where candidate.hasPrefix(word) {
-            if candidate.utf8.count == word.utf8.count { return .words }
-            best = .wordPrefixes
-        }
-        if let best { return best }
-        for keyword in symbol.keywords where keyword.hasPrefix(word) {
-            if keyword.utf8.count == word.utf8.count { return .keywords }
-            best = .keywordPrefixes
-        }
-        if let best { return best }
+        if let place = symbol.synonyms[word] { return .synonym(place) }
+        if symbol.keywords.contains(word) { return .keywords }
+        if symbol.words.contains(word) { return .words }
+        if symbol.words.contains(where: { $0.hasPrefix(word) }) { return .wordPrefixes }
+        if let place = symbol.synonyms.filter({ $0.key.hasPrefix(word) }).values.min() { return .synonymPrefixes(place) }
+        if symbol.oldWords.contains(word) { return .oldWords }
+        if symbol.keywords.contains(where: { $0.hasPrefix(word) }) { return .keywordPrefixes }
+        if symbol.oldWords.contains(where: { $0.hasPrefix(word) }) { return .oldWordPrefixes }
         return word.utf8.count > 2 && symbol.words.contains { $0.contains(word) } ? .substring : nil
     }
 }

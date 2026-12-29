@@ -5,6 +5,9 @@ struct SymbolCatalogue: Sendable {
         let name: String
         let words: [String]
         let keywords: [String]
+        // The app's own words for the symbol, with its place among the symbols each one finds.
+        let synonyms: [String: Int]
+        let oldWords: [String]
         // Localised and right-to-left variants: found by their exact name, left out of everything else.
         let isVariant: Bool
         let isSuggested: Bool
@@ -69,23 +72,24 @@ struct SymbolCatalogue: Sendable {
         let suggested = Self.suggestedNames.map { aliases[$0] ?? $0 }.filter(known.contains)
         let suggestedSet = Set(suggested)
 
-        var extraKeywords: [String: [String]] = [:]
-        for (keyword, targets) in Self.synonyms {
-            for target in targets {
-                let name = aliases[target] ?? target
-                extraKeywords[name, default: []].append(keyword)
-                extraKeywords[name + ".fill", default: []].append(keyword)
+        var synonyms: [String: [String: Int]] = [:]
+        for (words, targets) in Self.synonyms {
+            let outlines = Self.names(in: targets).map { aliases[$0] ?? $0 }
+            for (place, name) in (outlines + outlines.map { $0 + ".fill" }).enumerated() {
+                for word in Self.names(in: words) { synonyms[name, default: [:]][word] = place }
             }
         }
+        var oldWords: [String: [String]] = [:]
         for (alias, name) in aliases {
-            extraKeywords[name, default: []] += Self.words(in: alias)
+            oldWords[name, default: []] += Self.words(in: alias)
         }
 
         symbols = names.map { name in
             let words = Self.words(in: name)
             let own = (keywords[name] ?? []).flatMap { $0.lowercased().split(separator: " ").map(String.init) }
             return Symbol(
-                name: name, words: words, keywords: own + (extraKeywords[name] ?? []),
+                name: name, words: words, keywords: own, synonyms: synonyms[name] ?? [:],
+                oldWords: oldWords[name] ?? [],
                 isVariant: Self.isVariant(name, words: words, known: known), isSuggested: suggestedSet.contains(name),
                 complexity: words.count * 2 - (words.contains("fill") ? 1 : 0)
             )
@@ -143,6 +147,10 @@ struct SymbolCatalogue: Sendable {
         name.split(separator: ".").map(String.init)
     }
 
+    private static func names(in list: String) -> [String] {
+        list.split(separator: " ").map(String.init)
+    }
+
     private static func isReleased(_ release: String, on system: OperatingSystemVersion) -> Bool {
         let parts = release.split(separator: ".").map { Int($0) ?? 0 } + [0, 0]
         return (parts[0], parts[1]) <= (system.majorVersion, system.minorVersion)
@@ -185,42 +193,159 @@ struct SymbolCatalogue: Sendable {
         "tag", "pin", "bolt", "sparkles",
     ]
 
-    private static let synonyms = [
-        "archive": ["archivebox", "tray.full"],
-        "bin": ["trash"],
-        "cancel": ["xmark", "xmark.circle"],
-        "capture": ["camera.viewfinder", "camera", "rectangle.dashed", "crop"],
-        "cloud": ["icloud", "icloud.and.arrow.up"],
-        "copy": ["document.on.document", "document.on.clipboard", "plus.square.on.square"],
-        "cut": ["scissors"],
-        "delete": ["trash", "xmark.bin"],
-        "discard": ["trash", "xmark", "xmark.circle"],
-        "disk": ["externaldrive", "internaldrive"],
-        "done": ["checkmark", "checkmark.circle"],
-        "duplicate": ["plus.square.on.square", "document.on.document"],
-        "edit": ["pencil", "square.and.pencil"],
-        "email": ["envelope"],
-        "favorite": ["star", "heart"],
-        "favourite": ["star", "heart"],
-        "fast": ["bolt", "hare"],
-        "garbage": ["trash"],
-        "image": ["photo", "photo.on.rectangle"],
-        "like": ["heart", "hand.thumbsup"],
-        "magic": ["sparkles", "wand.and.stars"],
-        "marquee": ["rectangle.dashed"],
-        "ok": ["checkmark", "checkmark.circle"],
-        "paste": ["document.on.clipboard", "clipboard"],
-        "picture": ["photo", "photo.on.rectangle"],
-        "print": ["printer"],
-        "quick": ["bolt", "hare"],
-        "region": ["rectangle.dashed", "crop"],
-        "save": ["square.and.arrow.down", "tray.and.arrow.down", "externaldrive"],
-        "screen": ["desktopcomputer", "display", "macwindow", "camera.viewfinder"],
-        "screenshot": ["camera.viewfinder", "photo", "rectangle.dashed", "macwindow", "crop"],
-        "settings": ["gearshape", "slider.horizontal.3"],
-        "share": ["square.and.arrow.up", "paperplane"],
-        "snip": ["scissors", "crop"],
-        "url": ["link"],
-        "window": ["macwindow"],
+    // The words of each entry find its symbols, best first.
+    static let synonyms = [
+        "about information": "info.circle info",
+        "ai": "sparkles brain",
+        "aim bullseye focus": "scope target viewfinder",
+        "airdrop": "dot.radiowaves.left.and.right",
+        "alert": "bell exclamationmark.triangle",
+        "analytics graph statistic stats": "chart.bar chart.line.uptrend.xyaxis chart.pie",
+        "annotate markup": "pencil.tip.crop.circle highlighter pencil.and.outline",
+        "archive": "archivebox tray.full",
+        "area marquee region select selection": "rectangle.dashed crop",
+        "article blog": "newspaper text.page",
+        "audio sound": "speaker.wave.2 waveform",
+        "award prize win": "trophy medal rosette",
+        "baby": "figure.child stroller",
+        "back": "arrow.left chevron.left backward",
+        "backup": "externaldrive.badge.timemachine icloud.and.arrow.up clock.arrow.circlepath",
+        "bank": "building.columns banknote",
+        "bin dustbin garbage rubbish throw": "trash",
+        "bluetooth": "wave.3.right antenna.radiowaves.left.and.right",
+        "blur": "drop eye.slash",
+        "border frame": "rectangle rectangle.dashed",
+        "browser internet web website": "globe safari network",
+        "business job office work": "briefcase building.2",
+        "buy shop store": "cart bag storefront",
+        "calculator math": "plus.forwardslash.minus function x.squareroot",
+        "call": "phone",
+        "cancel quit wrong": "xmark xmark.circle",
+        "capture": "camera.viewfinder camera rectangle.dashed crop",
+        "cash money": "dollarsign.circle banknote creditcard",
+        "celebrate": "party.popper balloon.2",
+        "censor obscure pixelate": "mosaic eye.slash",
+        "chat talk": "bubble.left.and.bubble.right bubble.left message",
+        "chemistry experiment lab test": "testtube.2 flask atom",
+        "city factory": "building.2",
+        "clone duplicate": "plus.square.on.square document.on.document",
+        "cloud": "icloud icloud.and.arrow.up",
+        "code developer": "chevron.left.forwardslash.chevron.right curlybraces terminal",
+        "cog": "gearshape gear",
+        "cold": "snowflake thermometer.snowflake",
+        "color colour theme": "paintpalette eyedropper paintbrush",
+        "combine join": "arrow.triangle.merge link",
+        "comment feedback review": "text.bubble bubble.left star.bubble",
+        "computer desktop": "desktopcomputer laptopcomputer",
+        "config configure options preferences settings": "gearshape slider.horizontal.3",
+        "contact": "person.crop.circle person.text.rectangle",
+        "copy": "document.on.document document.on.clipboard plus.square.on.square square.and.arrow.down.on.square",
+        "cut": "scissors",
+        "danger error fail failed problem warning": "exclamationmark.triangle exclamationmark.circle",
+        "dark night": "moon moon.stars",
+        "data database": "cylinder.split.1x2 server.rack",
+        "debug": "ant ladybug",
+        "delete": "trash xmark.bin",
+        "delivery package parcel": "shippingbox truck.box",
+        "design": "paintbrush paintpalette ruler",
+        "discard": "trash xmark xmark.circle",
+        "discount price sale": "tag percent",
+        "disk drive storage": "externaldrive internaldrive",
+        "doctor hospital medicine": "cross.case stethoscope pills",
+        "done finish ok okay success tick yes": "checkmark checkmark.circle",
+        "down": "arrow.down chevron.down",
+        "draw sketch": "scribble pencil.and.scribble hand.draw",
+        "eat restaurant": "fork.knife",
+        "edit": "pencil square.and.pencil",
+        "electric": "bolt powerplug",
+        "email": "envelope",
+        "equals": "equal",
+        "event schedule": "calendar calendar.badge.clock clock",
+        "exit": "rectangle.portrait.and.arrow.right xmark",
+        "fast quick": "bolt hare",
+        "favorite favourite": "star heart",
+        "file pdf": "document text.page folder",
+        "filter funnel": "line.3.horizontal.decrease line.3.horizontal.decrease.circle",
+        "find magnifier": "magnifyingglass",
+        "fire": "flame",
+        "fix repair tool tools": "wrench.and.screwdriver hammer wrench.adjustable",
+        "flash lightning": "bolt bolt.circle",
+        "flight plane travel": "airplane suitcase",
+        "flower nature plant": "leaf tree",
+        "font": "textformat",
+        "goal": "target flag flag.checkered",
+        "gps navigation": "location map",
+        "graduate learn": "graduationcap book",
+        "group team user": "person person.2 person.3",
+        "gym weight": "dumbbell scalemass",
+        "hamburger menu": "line.3.horizontal filemenu.and.selection",
+        "happy laugh": "face.smiling",
+        "health": "heart.text.square cross.case",
+        "home": "house",
+        "hot": "flame thermometer.sun",
+        "idea": "lightbulb",
+        "image picture": "photo photo.on.rectangle",
+        "insect": "ant ladybug",
+        "invisible": "eye.slash",
+        "invoice": "text.page dollarsign.circle",
+        "label": "tag",
+        "launch rocket": "paperplane",
+        "left": "arrow.left chevron.left",
+        "lens": "camera.aperture camera",
+        "light": "lightbulb sun.max",
+        "like": "heart hand.thumbsup",
+        "loop": "repeat",
+        "magic": "sparkles wand.and.stars",
+        "man": "person figure.stand",
+        "marker": "highlighter pencil.tip",
+        "monitor": "display desktopcomputer",
+        "move": "arrow.up.and.down.and.arrow.left.and.right folder",
+        "next skip": "forward.end arrow.right",
+        "note sticky": "note.text square.and.pencil",
+        "ocr": "text.viewfinder",
+        "order": "arrow.up.arrow.down list.number",
+        "outbox": "tray.and.arrow.up tray.full",
+        "paste": "document.on.clipboard clipboard",
+        "pay payment": "creditcard dollarsign.circle banknote",
+        "physics": "atom",
+        "pinned": "pin",
+        "pinpoint": "mappin pin scope",
+        "place": "mappin mappin.and.ellipse map",
+        "present": "gift",
+        "previous rewind": "backward arrow.left",
+        "print": "printer",
+        "private protect safe secure": "lock lock.shield eye.slash",
+        "quiet silent": "bell.slash speaker.slash",
+        "rate": "star",
+        "reload": "arrow.clockwise",
+        "reminder": "bell checklist",
+        "replace swap": "arrow.left.arrow.right arrow.triangle.2.circlepath",
+        "resize": "arrow.up.left.and.arrow.down.right",
+        "right": "arrow.right chevron.right",
+        "save": "square.and.arrow.down square.and.arrow.down.on.square tray.and.arrow.down externaldrive",
+        "screen": "desktopcomputer display macwindow camera.viewfinder",
+        "screenshot": "camera.viewfinder photo rectangle.dashed macwindow crop",
+        "see show visible": "eye",
+        "share": "square.and.arrow.up paperplane",
+        "sheet": "document tablecells",
+        "shrink": "arrow.down.right.and.arrow.up.left",
+        "snip trim": "scissors crop",
+        "song": "music.note music.note.list",
+        "stamp": "seal checkmark.seal",
+        "storm": "cloud.bolt.rain tropicalstorm",
+        "sun": "sun.max",
+        "support": "questionmark.circle lifepreserver",
+        "tablet": "ipad",
+        "task todo": "checklist checkmark.circle",
+        "think": "brain lightbulb",
+        "time": "clock timer stopwatch",
+        "transform": "arrow.triangle.2.circlepath wand.and.stars",
+        "type": "textformat keyboard",
+        "up": "arrow.up chevron.up",
+        "url": "link",
+        "window": "macwindow",
+        "woman": "figure.stand.dress person",
+        "world": "globe globe.americas map",
+        "zoom": "plus.magnifyingglass minus.magnifyingglass",
     ]
 }
