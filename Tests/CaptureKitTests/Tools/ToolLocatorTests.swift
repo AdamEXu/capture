@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ImageIO
 import Testing
 @testable import CaptureKit
@@ -117,6 +117,18 @@ struct ToolLocatorTests {
         #expect(await encoder.usableType(for: saving) == .jpeg)
         try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
         #expect(await encoder.usableType(for: saving) == .jpeg)
+    }
+
+    @MainActor
+    @Test func aDragCanWaitForAToolOnTheMainThread() throws {
+        try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
+        var saving = SavingSettings()
+        saving.choose(.webp)
+        let capture = Capture(image: ToolFixture.image(), scale: 2, screen: try #require(NSScreen.screens.first), date: Date())
+        let pending = ImageExport.prepareDragFile(capture, saving, encoder: ImageEncoder(locator: try locator()))
+        let file = try #require(pending.wait(atMost: 10))
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        #expect(file.type == .webp && file.url.pathExtension == "webp")
     }
 
     @MainActor

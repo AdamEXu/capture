@@ -1,7 +1,7 @@
 import AppKit
 
 final class BusyBadge: NSGlassEffectView {
-    static let size: CGFloat = 30
+    static let size: CGFloat = 24
     // Most commands are done before the badge is noticeable.
     private static let fadeIn: TimeInterval = 0.4
     private static let fadeOut: TimeInterval = 0.15

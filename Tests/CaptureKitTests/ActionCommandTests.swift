@@ -36,7 +36,7 @@ final class ActionCommandTests {
     private let pasteboard = NSPasteboard(name: NSPasteboard.Name("capture.tests.\(UUID().uuidString)"))
     private let presenter = Presenter()
     private let counter = Counter()
-    private let coordinator: Coordinator
+    private var coordinator: Coordinator
     private let export: Exporter
     private let screen: NSScreen
 
@@ -56,7 +56,7 @@ final class ActionCommandTests {
                 onFinish($0)
             }
         }
-        coordinator = Coordinator(store: store, export: export, alerts: presenter, commandLimit: 0.3, present: { _ in })
+        coordinator = Coordinator(store: store, export: export, alerts: presenter, commandLimit: 60, present: { _ in })
         store.update {
             $0.saving.location = fixture.folder.appendingPathComponent("saved")
             $0.saving.name = NameTemplate("{size}")
@@ -241,6 +241,7 @@ final class ActionCommandTests {
     }
 
     private func startHanging(saves: Bool = false, discards: Bool = false) async throws {
+        coordinator = Coordinator(store: store, export: export, alerts: presenter, commandLimit: 0.1, present: { _ in })
         setCommand("echo $$ > '\(fixture.path("pid"))'; sleep 60; true", saves: saves, discards: discards)
         try openPreview().perform(Self.id)
         try #require(await eventually { !fixture.text("pid").isEmpty })
