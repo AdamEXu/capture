@@ -84,6 +84,28 @@ struct PreviewAction: Equatable, Sendable {
         NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: CustomAction.fallbackSymbolName, accessibilityDescription: nil)
     }
+
+    // Every icon fills the same space, so the titles of closed pop-ups line up, None included.
+    @MainActor
+    var menuImage: NSImage? {
+        let symbol = image?.withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+        return symbol.map(Self.fitted)
+    }
+
+    @MainActor
+    static let blankMenuImage = NSImage(size: menuImageSize)
+    private static let menuImageSize = NSSize(width: 17, height: 16)
+
+    private static func fitted(_ symbol: NSImage) -> NSImage {
+        let fit = min(1, menuImageSize.width / symbol.size.width, menuImageSize.height / symbol.size.height)
+        let size = NSSize(width: symbol.size.width * fit, height: symbol.size.height * fit)
+        let image = NSImage(size: menuImageSize, flipped: false) { bounds in
+            symbol.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
 }
 
 extension PreviewAction {

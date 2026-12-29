@@ -18,4 +18,10 @@ enum SettingsWindowFrame {
         }
         return resized
     }
+
+    // Switching tabs keeps the tabs under the pointer instead.
+    static func resized(_ frame: NSRect, toHeight height: CGFloat, below top: CGFloat, in visible: NSRect) -> NSRect {
+        let y = min(max(top - height, visible.minY), visible.maxY - height)
+        return NSRect(x: frame.minX, y: y, width: frame.width, height: height)
+    }
 }

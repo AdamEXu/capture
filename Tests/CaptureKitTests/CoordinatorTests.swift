@@ -92,7 +92,7 @@ final class CoordinatorTests {
         let panel = try #require(coordinator.result)
         let window = SettingsWindowController(store: store).makeWindow()
         defer { window.close() }
-        let content = try #require(window.contentView as? SettingsView)
+        let content = try #require(window.contentView as? SettingsView).general
 
         let corner = try #require(content.cornerCard.subviews.compactMap { $0 as? ChoicePopUp<ActionID?> }
             .first { $0.accessibilityLabel() == "Top right corner" })

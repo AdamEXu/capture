@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class PreviewButton: NSGlassEffectView {
     private static let confirmationDuration: TimeInterval = 1.2
+    private static let widestIcon = 0.72
 
     var action: PreviewAction {
         didSet {
@@ -70,8 +71,13 @@ final class PreviewButton: NSGlassEffectView {
     }
 
     private func setImage(_ image: NSImage?, pointSize: CGFloat) {
-        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize * iconScale, weight: .medium)
-        control.image = image?.withSymbolConfiguration(configuration)
+        func sized(_ pointSize: CGFloat) -> NSImage? {
+            image?.withSymbolConfiguration(.init(pointSize: pointSize, weight: .medium))
+        }
+        let size = pointSize * iconScale
+        let icon = sized(size)
+        let excess = (icon?.size.width ?? 0) / (bounds.width * Self.widestIcon)
+        control.image = excess > 1 ? sized(size / excess) : icon
         control.layer?.add(CATransition(), forKey: nil)
     }
 }

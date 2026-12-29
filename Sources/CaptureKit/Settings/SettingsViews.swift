@@ -1,16 +1,95 @@
 import AppKit
 
-final class SettingsView: NSView {
-    static let width: CGFloat = 620
-    private static let topInset: CGFloat = 16
-    private static let sideInset: CGFloat = 24
-    private static let bottomInset: CGFloat = 24
-    private static let spacing: CGFloat = 16
+enum SettingsTab: String, CaseIterable {
+    case general, actions
 
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .actions: "Actions"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .general: "gearshape"
+        case .actions: "bolt"
+        }
+    }
+}
+
+final class SettingsView: NSView {
+    static let width: CGFloat = 732
+    static let topInset: CGFloat = 16
+    static let sideInset: CGFloat = 24
+    static let bottomInset: CGFloat = 24
+    static let spacing: CGFloat = 16
+
+    let general: GeneralView
+    private(set) lazy var actions = {
+        hasActions = true
+        return ActionsView(settings: settings, update: update)
+    }()
+    private var hasActions = false
+    private var settings: CaptureSettings
+    private let update: SettingsUpdate
+
+    init(settings: CaptureSettings, update: @escaping SettingsUpdate) {
+        self.settings = settings
+        self.update = update
+        general = GeneralView(settings: settings, update: update)
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 0))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    static func height(of tab: SettingsTab, compact: Bool) -> CGFloat {
+        let content = switch tab {
+        case .general: GeneralView.height(compact: compact)
+        case .actions: ActionsView.height
+        }
+        return topInset + content + bottomInset
+    }
+
+    func pane(for tab: SettingsTab) -> NSView {
+        switch tab {
+        case .general: general
+        case .actions: actions
+        }
+    }
+
+    // The pane keeps its place below the tabs while the window changes height around it.
+    func show(_ tab: SettingsTab, height: CGFloat) {
+        let pane = pane(for: tab)
+        pane.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        pane.autoresizingMask = [.width, .minYMargin]
+        subviews.filter { $0 !== pane }.forEach { $0.removeFromSuperview() }
+        if pane.superview == nil { addSubview(pane) }
+    }
+
+    func closeIconPicker() {
+        if hasActions { actions.picker.close() }
+    }
+
+    func stretchGeneralToWindow() {
+        general.frame = bounds
+        general.autoresizingMask = [.width, .height]
+    }
+
+    func show(_ settings: CaptureSettings) {
+        self.settings = settings
+        general.show(settings)
+        if hasActions { actions.show(settings) }
+    }
+}
+
+typealias SettingsUpdate = (@escaping (inout CaptureSettings) -> Void) -> Void
+
+final class GeneralView: NSView {
     let cornerCard: CornerCard
     let timingCard: TimingCard
 
-    init(settings: CaptureSettings, update: @escaping (@escaping (inout CaptureSettings) -> Void) -> Void) {
+    init(settings: CaptureSettings, update: @escaping SettingsUpdate) {
         cornerCard = CornerCard(
             settings: settings,
             onChange: { corner, action in update { $0.corners[corner] = action } },
@@ -21,19 +100,19 @@ final class SettingsView: NSView {
             onDelay: { delay in update { $0.hideDelay = delay } },
             onAction: { action in update { $0.timeoutAction = action } }
         )
-        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: Self.height(compact: settings.hideDelay == .immediately)))
+        super.init(frame: .zero)
         for card in [cornerCard, timingCard] {
             card.translatesAutoresizingMaskIntoConstraints = false
             addSubview(card)
             NSLayoutConstraint.activate([
-                card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.sideInset),
-                card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.sideInset),
+                card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsView.sideInset),
+                card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsView.sideInset),
             ])
         }
         // Nothing is pinned to the top: the cards hang from the bottom edge, which stays fixed while the window resizes.
         NSLayoutConstraint.activate([
-            timingCard.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.bottomInset),
-            cornerCard.bottomAnchor.constraint(equalTo: timingCard.topAnchor, constant: -Self.spacing),
+            timingCard.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -SettingsView.bottomInset),
+            cornerCard.bottomAnchor.constraint(equalTo: timingCard.topAnchor, constant: -SettingsView.spacing),
         ])
         show(settings)
     }
@@ -41,8 +120,7 @@ final class SettingsView: NSView {
     required init?(coder: NSCoder) { nil }
 
     static func height(compact: Bool) -> CGFloat {
-        let timing = topInset + TimingCard.height + bottomInset
-        return compact ? timing : timing + CornerCard.height + spacing
+        compact ? TimingCard.height : CornerCard.height + SettingsView.spacing + TimingCard.height
     }
 
     func show(_ settings: CaptureSettings) {
@@ -56,7 +134,6 @@ final class CornerCard: SettingsCard {
     static let height = previewHeight + rowHeight
     private static let imageSize = CGSize(width: 292, height: 189)
     private static let metrics = PreviewMetrics(scale: 1.35)
-    private static let popUpWidth: CGFloat = 100
 
     let closeSwitch = NSSwitch()
     private let onCloseAfterExport: (Bool) -> Void
@@ -80,7 +157,6 @@ final class CornerCard: SettingsCard {
         for button in layout.buttons {
             let corner = button.corner
             let popUp = ChoicePopUp<ActionID?>(groups: Self.choices(for: settings), onChange: { onChange(corner, $0) })
-            popUp.showsImageWhenClosed = false
             popUp.setAccessibilityLabel(corner.title)
             popUps[corner] = popUp
             addSubview(popUp)
@@ -114,7 +190,7 @@ final class CornerCard: SettingsCard {
     }
 
     private static func choices(for settings: CaptureSettings) -> [[ChoicePopUp<ActionID?>.Choice]] {
-        settings.actionGroups.map { $0.map { .init(value: $0.id, title: $0.title, image: $0.image) } } + [[.init(value: nil, title: "None")]]
+        settings.actionGroups.map { $0.map { .init(value: $0.id, title: $0.title, image: $0.menuImage) } } + [[.init(value: nil, title: "None", image: PreviewAction.blankMenuImage)]]
     }
 
     @objc private func toggleClose() {
@@ -158,7 +234,6 @@ private extension PreviewCorner {
 
 final class TimingCard: SettingsCard {
     static let height = rowHeight * 2
-    private static let minimumPopUpWidth: CGFloat = 123
 
     let delayPopUp: ChoicePopUp<HideDelay>
     let actionPopUp: ChoicePopUp<ActionID>
@@ -179,16 +254,13 @@ final class TimingCard: SettingsCard {
         addRow(NSTextField(labelWithString: "Hide preview after"), delayPopUp, centerY: Self.rowHeight / 2)
         addSeparator(centerY: Self.rowHeight)
         addRow(actionLabel, actionPopUp, centerY: Self.rowHeight * 1.5)
-        NSLayoutConstraint.activate([
-            delayPopUp.widthAnchor.constraint(equalTo: actionPopUp.widthAnchor),
-            delayPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumPopUpWidth),
-        ])
+        for popUp in [delayPopUp, actionPopUp] { popUp.widthAnchor.constraint(equalToConstant: Self.popUpWidth).isActive = true }
     }
 
     required init?(coder: NSCoder) { nil }
 
     private static func choices(for settings: CaptureSettings) -> [[ChoicePopUp<ActionID>.Choice]] {
-        settings.actionGroups.map { $0.map { .init(value: $0.id, title: $0.title, image: $0.image) } }
+        settings.actionGroups.map { $0.map { .init(value: $0.id, title: $0.title, image: $0.menuImage) } }
     }
 
     func show(_ settings: CaptureSettings) {
@@ -208,6 +280,7 @@ final class TimingCard: SettingsCard {
 class SettingsCard: NSView {
     static let inset: CGFloat = 17
     static let rowHeight: CGFloat = 45
+    static let popUpWidth: CGFloat = 157
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -228,7 +301,6 @@ class SettingsCard: NSView {
     }
 
     func addRow(_ label: NSTextField, _ control: NSControl, centerY: CGFloat) {
-        label.font = .systemFont(ofSize: 13)
         control.setAccessibilityLabel(label.stringValue)
         for view in [label, control] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -241,9 +313,14 @@ class SettingsCard: NSView {
         ])
     }
 
-    func addSeparator(centerY: CGFloat) {
+    static func separator() -> NSBox {
         let separator = NSBox()
         separator.boxType = .separator
+        return separator
+    }
+
+    func addSeparator(centerY: CGFloat) {
+        let separator = Self.separator()
         separator.translatesAutoresizingMaskIntoConstraints = false
         addSubview(separator)
         NSLayoutConstraint.activate([
@@ -261,25 +338,19 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
         var image: NSImage?
     }
 
-    // Off: the icons appear only in the open menu.
-    var showsImageWhenClosed = true {
-        didSet {
-            (cell as? NSPopUpButtonCell)?.usesItemFromMenu = showsImageWhenClosed
-            updateClosedTitle()
-        }
-    }
-
     // Replacing the choices clears the selection, so call select afterwards.
     var groups: [[Choice]] {
         didSet { fillMenu() }
     }
     private let onChange: (Value) -> Void
+    private let longestTitle: CGFloat = 91
 
     init(groups: [[Choice]], onChange: @escaping (Value) -> Void) {
         self.groups = groups
         self.onChange = onChange
         super.init(frame: .zero, pullsDown: false)
         translatesAutoresizingMaskIntoConstraints = false
+        (cell as? NSPopUpButtonCell)?.usesItemFromMenu = false
         fillMenu()
         target = self
         action = #selector(choose)
@@ -307,12 +378,24 @@ final class ChoicePopUp<Value: Equatable>: NSPopUpButton {
     func select(_ value: Value) {
         guard let index = choices.firstIndex(where: { $0.value == value }) else { return }
         selectItem(withTag: index)
-        updateClosedTitle()
+        guard let selectedItem else { return }
+        let title = NSMenuItem(title: shortened(selectedItem.title), action: nil, keyEquivalent: "")
+        title.image = selectedItem.image
+        (cell as? NSPopUpButtonCell)?.menuItem = title
+        toolTip = title.title == selectedItem.title ? nil : selectedItem.title
     }
 
-    private func updateClosedTitle() {
-        guard !showsImageWhenClosed else { return }
-        (cell as? NSPopUpButtonCell)?.menuItem = NSMenuItem(title: titleOfSelectedItem ?? "", action: nil, keyEquivalent: "")
+    override func accessibilityValue() -> Any? { titleOfSelectedItem }
+
+    // AppKit makes room for a long title by moving the icon and the text to the left, out of line with the other pop-ups.
+    private func shortened(_ title: String) -> String {
+        func fits(_ text: String) -> Bool {
+            (text as NSString).size(withAttributes: [.font: font ?? .systemFont(ofSize: 13)]).width <= longestTitle
+        }
+        guard !fits(title) else { return title }
+        var start = title.prefix(40)
+        while !start.isEmpty, !fits(start + "…") { start.removeLast() }
+        return start.trimmingCharacters(in: .whitespaces) + "…"
     }
 
     @objc private func choose() {
