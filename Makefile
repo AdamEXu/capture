@@ -16,6 +16,11 @@ CARSTRIP := build/tools/carstrip
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 INSTALLED := /Applications/$(NAME).app
 
+# LaunchServices can refuse with error -600 for a moment after the old copy exits.
+define launch
+@for i in $$(seq 20); do open $(1) 2>/dev/null && exit 0; sleep 0.25; done; open $(1)
+endef
+
 # A stable identity keeps the Screen Recording grant across rebuilds; ad-hoc signatures change every build.
 SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/ {print $$2; exit}'),-)
 
@@ -60,7 +65,7 @@ zip: app
 	@echo "$(ZIP): $$(stat -f %z $(ZIP)) bytes"
 
 run: app stop
-	open $(APP)
+	$(call launch,$(APP))
 
 stop:
 	-pkill -x $(NAME)
@@ -70,7 +75,7 @@ install: app stop
 	if [ -e $(INSTALLED) ]; then /usr/bin/trash $(INSTALLED); fi
 	ditto $(APP) $(INSTALLED)
 	$(LSREGISTER) -f $(INSTALLED)
-	open $(INSTALLED)
+	$(call launch,$(INSTALLED))
 
 clean:
 	rm -rf .build build
