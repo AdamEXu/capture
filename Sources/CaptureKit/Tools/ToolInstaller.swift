@@ -73,6 +73,13 @@ final class ToolInstaller {
         if case .installing = state { true } else { false }
     }
 
+    var isMissing: Bool {
+        switch state {
+        case .needed, .failed: true
+        case .unknown, .ready, .installing: false
+        }
+    }
+
     func observe(_ handler: @escaping @MainActor (State) -> Void) -> ToolObservation {
         let id = UUID()
         handlers.append((id, handler))
@@ -81,7 +88,10 @@ final class ToolInstaller {
 
     func check(refreshing: Bool = false) async {
         let status = refreshing ? await locator.refresh(tool) : await locator.status(of: tool)
-        if !isInstalling { state = state(for: status) }
+        if isInstalling { return }
+        // The reason an install failed stays readable until the tool works.
+        if refreshing, case .failed = state, status.path == nil { return }
+        state = state(for: status)
     }
 
     func choose(_ path: String) async {

@@ -7,7 +7,7 @@ struct ToolEncoder: Sendable {
 
     @concurrent
     func encode(png: Data, with tool: ExternalTool, quality: Double) async throws -> Data {
-        guard let path = await locator.status(of: tool).path else {
+        guard let path = await locator.knownStatus(of: tool).path else {
             throw ToolError(message: "\(tool.rawValue) isn't working on this Mac.")
         }
         do {

@@ -83,7 +83,7 @@ extension ImageEncoder {
     init(locator: ToolLocator) {
         let encoder = ToolEncoder(locator: locator)
         external = { type in
-            guard let tool = type.tool, await locator.status(of: tool).path != nil else { return nil }
+            guard let tool = type.tool, await locator.knownStatus(of: tool).path != nil else { return nil }
             return { try await encoder.encode(png: $0, with: tool, quality: $1) }
         }
     }
@@ -99,12 +99,15 @@ enum TemporaryFiles {
     }
 
     // Receivers can read a dropped file after the drag session ends, so only stale files are removed.
-    static func purge(olderThan age: TimeInterval) {
+    // Scratch folders only stay behind when capture ends in the middle of a command.
+    static func purge(olderThan age: TimeInterval, scratchIn parents: [URL] = ScratchFolder.parents) {
         DispatchQueue.global(qos: .utility).async {
             let manager = FileManager.default
-            guard let entries = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+            func entries(of folder: URL) -> [URL] {
+                (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            }
             let cutoff = Date(timeIntervalSinceNow: -age)
-            for entry in entries {
+            for entry in entries(of: root) + parents.flatMap(entries).filter(ScratchFolder.isScratch) {
                 let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
                 if modified < cutoff { try? manager.removeItem(at: entry) }
             }

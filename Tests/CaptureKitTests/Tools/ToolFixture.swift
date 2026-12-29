@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 @testable import CaptureKit
 
 final class ToolFixture {
@@ -33,6 +34,10 @@ final class ToolFixture {
     }
 
     static let workingWebP = "for last; do :; done\nprintf 'RIFF0000WEBP' > \"$last\""
+
+    static func decode(_ data: Data) -> CGImage? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+    }
 
     static func image(width: Int = 20, height: Int = 10) -> CGImage {
         let context = CGContext(

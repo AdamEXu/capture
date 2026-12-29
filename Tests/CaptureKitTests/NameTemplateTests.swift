@@ -60,4 +60,15 @@ struct NameTemplateTests {
         let long = name(String(repeating: "é👩‍👩‍👧", count: 200) + "{counter}")
         #expect(long.utf8.count <= 220 && long.hasPrefix("é👩‍👩‍👧"))
     }
+
+    @Test func combiningMarksDoNotHideASeparator() {
+        #expect(name("{app}", app: "a/\u{338}b:\u{338}c").unicodeScalars.elementsEqual("a-\u{338}b-\u{338}c".unicodeScalars))
+        let path = NameTemplate("../\u{338}../\u{338}../a").path(for: values(), counter: 1)
+        #expect(path.count == 3 && path.allSatisfy { !$0.utf8.contains(UInt8(ascii: "/")) && $0 != ".." })
+    }
+
+    @Test func theExampleFollowsTheScale() {
+        #expect(NameTemplate("{size}").example(as: .png) == "2560x1600.png")
+        #expect(NameTemplate("{size}").example(as: .png, scale: .standard) == "1280x800.png")
+    }
 }

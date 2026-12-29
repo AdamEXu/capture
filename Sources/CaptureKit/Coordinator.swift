@@ -80,7 +80,7 @@ final class Coordinator {
         let id = captureBegan()
         TemporaryFiles.purge(olderThan: 600)
         // The first check of a tool runs it, which would otherwise delay the save.
-        for tool in store.settings.externalTools { Task.detached { await ToolLocator.shared.status(of: tool) } }
+        for tool in store.settings.externalTools { Task.detached { await ToolLocator.shared.prepare(tool) } }
         let date = Date()
         let generation = generation
         Task { @MainActor in
@@ -206,7 +206,7 @@ final class Coordinator {
         guard quitReply != nil, exportsInFlight == 0, !isGrabbing, alerts.isIdle else { return }
         guard let preview = unhandledPreview else { return finishQuit(true) }
         guard currentCapture == nil else { return }
-        alerts.ask(.unsaved(in: preview.disposition.saveRequest(store.settings).saving.location)) { choice in
+        alerts.ask(.unsaved(in: preview.disposition.saveRequestOnQuit(store.settings).saving.location)) { choice in
             switch choice {
             case .keep: preview.saveBeforeQuit()
             case .discard: preview.close()

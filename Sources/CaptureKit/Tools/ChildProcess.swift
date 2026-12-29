@@ -24,6 +24,8 @@ struct ChildProcess: Sendable {
     var outputLimit = 64 * 1024
     var stopSignal = SIGTERM
     var stopGrace: TimeInterval = 0.5
+    var quitSignal = SIGKILL
+    var live = LiveProcesses.shared
     var onOutput: (@Sendable (Data) -> Void)?
 
     // Standard output and standard error share one stream, in the order they were written; past the limit only the end is kept.
@@ -114,6 +116,7 @@ private final class RunningProcess: @unchecked Sendable {
     private func stop() {
         guard pid > 0, !isFinished else { return }
         kill(-pid, process.stopSignal)
+        if process.stopSignal == process.quitSignal { process.live.remove(pid) }
         queue.asyncAfter(deadline: .now() + process.stopGrace) { [weak self] in
             guard let self, !isFinished else { return }
             kill(-pid, SIGKILL)
@@ -125,6 +128,7 @@ private final class RunningProcess: @unchecked Sendable {
         isFinished = true
         // The group id can't be reused until its leader is reaped, so what is left of the group goes first.
         if isCancelled || isTimedOut { kill(-pid, SIGKILL) }
+        process.live.remove(pid)
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1, errno == EINTR {}
         // A background child can hold the pipe open and keep writing, so the end of the stream is not waited for.
@@ -201,6 +205,7 @@ private final class RunningProcess: @unchecked Sendable {
             throw failure(error)
         }
         pid = child
+        process.live.add(child, signal: process.quitSignal)
         pipeEnd = ends[0]
     }
 

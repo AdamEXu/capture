@@ -277,6 +277,31 @@ final class ActionCommandTests {
         #expect(files == ["80x60.png"] && presenter.shown.count == 1)
     }
 
+    @Test func quittingAfterAFailedCommandSavesTheOriginal() async throws {
+        setCommand("exit 1", saves: true)
+        store.update {
+            $0.customActions[0].useDefaultSaving(false, defaults: $0.saving)
+            $0.customActions[0].ownSaving?.scale = .standard
+        }
+        let panel = try openPreview()
+        panel.perform(Self.id)
+        #expect(await eventually { counter.finished == 1 })
+        #expect(!quit())
+        #expect(presenter.shown == [.unsaved(in: store.settings.saving.location)])
+        presenter.answer(.keep)
+        #expect(await eventually { counter.replies == [true] })
+        #expect(files == ["40x30.png"] && presenter.shown.count == 1)
+    }
+
+    @Test func aFileCutShortKeepsTheScreenshot() async throws {
+        setCommand("size=$(wc -c < {input}); head -c $((size * 9 / 10)) {input} > {output}", saves: true)
+        let panel = try openPreview()
+        panel.perform(Self.id)
+        #expect(await eventually { counter.finished == 1 })
+        #expect(files.isEmpty && counter.failures == 1 && !panel.disposition.isHandled)
+        #expect(coordinator.previews.count == 1)
+    }
+
     @Test func aFailedCommandCancelsAQuit() async throws {
         setCommand("sleep 0.1; exit 1", saves: true)
         let panel = try openPreview()

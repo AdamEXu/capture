@@ -31,7 +31,7 @@ struct Homebrew: Equatable, Sendable {
         // Homebrew puts the previous version back when interrupted, which can take a moment.
         return try await ChildProcess(
             executable: executable, arguments: [command.rawValue, "--formula", formula], environment: environment,
-            timeLimit: 30 * 60, stopSignal: SIGINT, stopGrace: 10, onOutput: onOutput
+            timeLimit: 30 * 60, stopSignal: SIGINT, stopGrace: 10, quitSignal: SIGINT, onOutput: onOutput
         ).run()
     }
 }

@@ -59,8 +59,9 @@ struct NameTemplate: Equatable, Sendable {
 
     func uses(_ token: NameToken) -> Bool { text.contains(token.placeholder) }
 
-    func example(as type: ImageType, date: Date = Date(), app: String = "Safari", pixelSize: CGSize = CGSize(width: 2560, height: 1600)) -> String {
-        path(for: NameValues(date: date, app: app, pixelSize: pixelSize), counter: 1).joined(separator: "/") + "." + type.fileExtension
+    func example(as type: ImageType, date: Date = Date(), app: String = "Safari", scale: SavingScale = .retina) -> String {
+        let size = scale == .retina ? CGSize(width: 2560, height: 1600) : CGSize(width: 1280, height: 800)
+        return path(for: NameValues(date: date, app: app, pixelSize: size), counter: 1).joined(separator: "/") + "." + type.fileExtension
     }
 
     // Folders first, then the file name without its extension.
@@ -101,20 +102,26 @@ struct NameTemplate: Equatable, Sendable {
             case .token(.counter): counterText
             }
         }.joined()
-        var components = rendered.components(separatedBy: "/").map(Self.component)
+        var components = rendered.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).map { Self.component(String($0)) }
         let file = components.removeLast()
         return components.compactMap { $0 } + (file.map { [$0] } ?? Self.default.path(for: values, counterText: counterText))
     }
 
     private static func appName(_ app: String?) -> String {
-        let name = cleaned(app ?? "").replacingOccurrences(of: "/", with: "-").drop { $0 == "." || $0.isWhitespace }
+        let name = replacing("/", in: cleaned(app ?? "")).unicodeScalars.drop { $0 == "." || $0.properties.isWhitespace }
         return name.isEmpty ? NameValues.noApp : String(name)
     }
 
     // Finder shows a colon in a file name as a slash.
     private static func cleaned(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.properties.generalCategory != .control && !CharacterSet.newlines.contains($0) }))
-            .replacingOccurrences(of: ":", with: "-")
+        replacing(":", in: String(String.UnicodeScalarView(
+            text.unicodeScalars.filter { $0.properties.generalCategory != .control && !CharacterSet.newlines.contains($0) }
+        )))
+    }
+
+    // By scalar, since a separator followed by a combining mark is a different character but still separates.
+    private static func replacing(_ separator: Unicode.Scalar, in text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { $0 == separator ? "-" : $0 }))
     }
 
     private static func component(_ text: String) -> String? {

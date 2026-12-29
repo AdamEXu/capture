@@ -92,4 +92,33 @@ struct CommandRunnerTests {
             #expect(folder.path.hasPrefix("/private/tmp/capture-"))
         }
     }
+
+    @Test(arguments: [0.3, 0.5, 0.95, 0.9999])
+    func anImageCutShortIsAFailure(part: Double) async throws {
+        let png = try #require(ScratchPNG.encode(SamplePreviewImage.make(dark: false), scale: 2))
+        #expect(ScratchPNG.decode(png) != nil)
+        #expect(ScratchPNG.decode(png.prefix(Int(Double(png.count) * part))) == nil)
+    }
+
+    @Test func aDamagedImageIsAFailure() throws {
+        var png = try #require(ScratchPNG.encode(SamplePreviewImage.make(dark: false), scale: 2))
+        let middle = png.count / 2
+        png.replaceSubrange(middle..<(middle + 64), with: Data(count: 64))
+        #expect(ScratchPNG.decode(png) == nil)
+    }
+
+    @Test func anotherTypeOfImageIsNamedAsTheProblem() async {
+        #expect(await message("/usr/bin/sips -s format jpeg {input} --out {output}")
+            == "The command wrote another type of image, but {output} has to be a PNG file.")
+    }
+
+    @Test func foldersLeftBehindArePurged() async throws {
+        let fixture = try ToolFixture()
+        let stale = fixture.path("capture-\(UUID().uuidString)"), fresh = fixture.path("capture-\(UUID().uuidString)"), other = fixture.path("capture-notes")
+        for path in [stale, fresh, other] { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+        for path in [stale, other] { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -700)], ofItemAtPath: path) }
+        TemporaryFiles.purge(olderThan: 600, scratchIn: [fixture.folder])
+        #expect(await eventually { !FileManager.default.fileExists(atPath: stale) })
+        #expect(FileManager.default.fileExists(atPath: fresh) && FileManager.default.fileExists(atPath: other))
+    }
 }

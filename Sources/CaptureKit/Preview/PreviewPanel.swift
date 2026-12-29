@@ -111,7 +111,7 @@ final class PreviewPanel: NSObject {
     }
 
     func saveBeforeQuit() {
-        close(exporting: disposition.saveRequest(store.settings))
+        close(exporting: disposition.saveRequestOnQuit(store.settings))
     }
 
     func holdForAlert(_ held: Bool) {

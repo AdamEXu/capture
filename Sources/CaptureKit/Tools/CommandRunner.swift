@@ -29,8 +29,11 @@ enum CommandRunner {
             let result = try await shell.process(filled, timeLimit: timeLimit).run()
             if let failure = failure(of: result, timeLimit: timeLimit) { throw failure }
             guard FileManager.default.fileExists(atPath: output.path) else { return .noOutput }
-            guard let data = try? Data(contentsOf: output), let changed = ScratchPNG.decode(data) else {
-                throw ToolError(message: "The command didn't write an image that can be read.")
+            let data = (try? Data(contentsOf: output)) ?? Data()
+            guard let changed = ScratchPNG.decode(data) else {
+                throw ToolError(message: ScratchPNG.isOtherImage(data)
+                    ? "The command wrote another type of image, but {output} has to be a PNG file."
+                    : "The command didn't write an image that can be read.")
             }
             return .image(changed)
         }

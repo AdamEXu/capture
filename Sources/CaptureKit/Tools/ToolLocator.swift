@@ -52,6 +52,17 @@ final class ToolLocator: Sendable {
         }
     }
 
+    // Does not wait for a search that is only checking the last answer again.
+    func knownStatus(of tool: ExternalTool) async -> ToolStatus {
+        if let status = cachedStatus(of: tool) { return status }
+        return await status(of: tool)
+    }
+
+    // A tool that was missing for a moment, as during an upgrade, is found again this way.
+    func prepare(_ tool: ExternalTool) async {
+        if await knownStatus(of: tool).path == nil { _ = await refresh(tool) }
+    }
+
     // The last answer stays in the cache until the new one is known.
     func refresh(_ tool: ExternalTool) async -> ToolStatus {
         entries.withLock { _ = startSearch(for: tool, in: &$0) }

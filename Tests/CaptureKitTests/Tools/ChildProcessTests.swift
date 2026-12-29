@@ -111,4 +111,21 @@ struct ChildProcessTests {
         #expect(ToolOutput.summary(Data(lines.utf8)) == "line 1\nline 2\nline 3\n…\nline 46\nline 47\nline 48\nline 49\nline 50")
         #expect(ToolOutput.summary(Data("  one\r\n\n two ".utf8)) == "one\ntwo")
     }
+
+    @Test func quittingEndsWhatIsStillRunning() async throws {
+        let fixture = try ToolFixture(), live = LiveProcesses()
+        func start(_ name: String, _ body: String, quitSignal: Int32) -> Task<ChildProcess.Result, any Error> {
+            var process = ChildProcess(executable: "/bin/sh", arguments: ["-c", "\(body); echo $$ > '\(fixture.path(name))'; while :; do sleep 0.05; done"])
+            process.quitSignal = quitSignal
+            process.live = live
+            return Task { [process] in try await process.run() }
+        }
+        let command = start("command", "trap '' TERM", quitSignal: SIGKILL)
+        let brew = start("brew", "trap 'exit 130' INT", quitSignal: SIGINT)
+        #expect(await eventually { !fixture.text("command").isEmpty && !fixture.text("brew").isEmpty })
+        live.end()
+        #expect(try await command.value.ending == .signalled(SIGKILL))
+        #expect(try await brew.value.ending == .exited(130))
+        #expect(!isRunning(fixture.text("command")) && !isRunning(fixture.text("brew")))
+    }
 }

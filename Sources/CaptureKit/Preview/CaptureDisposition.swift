@@ -13,6 +13,7 @@ struct CaptureDisposition: Equatable, Sendable {
     private(set) var failed: ExportSet = []
     private var saves: [Version] = []
     private var failedSave = ActionID.save
+    private var saveFailedInCommand = false
     private var commandsRun: Set<String> = []
     private var commandFailed = false
 
@@ -31,6 +32,7 @@ struct CaptureDisposition: Equatable, Sendable {
         if failures.contains(.save) {
             saves.removeAll { $0 == Version(request) }
             failedSave = request.action
+            saveFailedInCommand = failure?.command != nil
         }
         done.subtract(saves.isEmpty ? failures : failures.subtracting(.save))
         let finished = request.exports.subtracting(failures)
@@ -69,5 +71,12 @@ struct CaptureDisposition: Equatable, Sendable {
 
     func saveRequest(_ settings: CaptureSettings) -> ExportRequest {
         settings.request(for: failed.contains(.save) ? failedSave : .save, exports: .save)
+    }
+
+    // Running a command that just failed again would only cancel every quit.
+    func saveRequestOnQuit(_ settings: CaptureSettings) -> ExportRequest {
+        var request = saveRequest(settings)
+        if failed.contains(.save), saveFailedInCommand { request.command = nil }
+        return request
     }
 }

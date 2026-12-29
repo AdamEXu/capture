@@ -80,11 +80,11 @@ struct ToolLocatorTests {
         let small = try await encoder.encode(png: png, with: .cwebp, quality: 0.1)
         let large = try await encoder.encode(png: png, with: .cwebp, quality: 1)
         #expect(small.count < large.count)
-        #expect(ScratchPNG.decode(large)?.width == 584)
+        #expect(ToolFixture.decode(large)?.width == 584)
 
         let wide = try #require(ScratchPNG.encode(ToolFixture.image(), scale: 2))
         let converted = try await encoder.encode(png: wide, with: .cwebp, quality: 0.8)
-        #expect(ScratchPNG.decode(converted)?.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(ToolFixture.decode(converted)?.colorSpace?.name == CGColorSpace.displayP3)
     }
 
     // Holds whether the installed cjxl works or not, since a Homebrew upgrade can change that at any time.
@@ -95,7 +95,7 @@ struct ToolLocatorTests {
         case .available:
             let png = try #require(ScratchPNG.encode(ToolFixture.image(), scale: 2))
             let data = try await ToolEncoder(locator: locator).encode(png: png, with: .cjxl, quality: 0.8)
-            #expect(ScratchPNG.decode(data)?.width == 20)
+            #expect(ToolFixture.decode(data)?.width == 20)
         case .broken(let path, let reason):
             #expect(path == "/opt/homebrew/bin/cjxl")
             #expect(reason.contains("Library not loaded"))
@@ -106,7 +106,8 @@ struct ToolLocatorTests {
 
     @Test func savesFallBackAsSoonAsTheToolStopsWorking() async throws {
         let path = try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
-        let encoder = ImageEncoder(locator: try locator())
+        let locator = try locator()
+        let encoder = ImageEncoder(locator: locator)
         var saving = SavingSettings()
         saving.choose(.jpeg)
         saving.choose(.webp)
@@ -117,6 +118,20 @@ struct ToolLocatorTests {
         #expect(await encoder.usableType(for: saving) == .jpeg)
         try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
         #expect(await encoder.usableType(for: saving) == .jpeg)
+        await locator.prepare(.cwebp)
+        #expect(await encoder.usableType(for: saving) == .webp)
+    }
+
+    @Test func savesDoNotWaitForAToolToBeLookedForAgain() async throws {
+        let locator = try locator(shell: try fixture.shell(startup: "[ -e '\(fixture.path("slow"))' ] && { touch '\(fixture.path("asked"))'; sleep 2; }"))
+        #expect(await locator.status(of: .cwebp) == .missing)
+        try fixture.script("slow", "")
+        let search = Task { await locator.prepare(.cwebp) }
+        #expect(await eventually { fixture.exists("asked") })
+        let start = ContinuousClock.now
+        #expect(await locator.knownStatus(of: .cwebp) == .missing)
+        #expect(ContinuousClock.now - start < .seconds(1))
+        await search.value
     }
 
     @MainActor
@@ -162,7 +177,7 @@ struct ToolLocatorTests {
         saving.scale = .standard
         let source = ExportSource(image: ToolFixture.image(width: 80, height: 60), scale: 2, date: Date())
         let (type, data) = try await ImageEncoder(locator: locator).encode(source, saving)
-        let image = try #require(ScratchPNG.decode(data))
+        let image = try #require(ToolFixture.decode(data))
         #expect(type == .webp && image.width == 40 && image.height == 30)
         #expect(image.colorSpace?.name == CGColorSpace.displayP3)
     }

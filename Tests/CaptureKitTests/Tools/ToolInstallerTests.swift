@@ -116,4 +116,15 @@ struct ToolInstallerTests {
         #expect(!isRunning(fixture.text("pid")))
         #expect(fixture.text("log") == "1 install --formula webp\nstopped\n1 install --formula webp\n")
     }
+
+    @Test func aToolFixedAfterAFailedInstallIsNoticed() async throws {
+        try brew("echo 'Error: No internet' >&2; exit 1")
+        installer.install()
+        #expect(await finished())
+        await installer.check(refreshing: true)
+        #expect(installer.state == .failed("No internet") && installer.isMissing)
+        try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
+        await installer.check(refreshing: true)
+        #expect(installer.state == .ready)
+    }
 }
