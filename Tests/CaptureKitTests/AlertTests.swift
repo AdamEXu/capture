@@ -414,6 +414,65 @@ final class AlertTests {
         #expect(coordinator.previews.map { date(of: $0) } == [3, 4])
     }
 
+    @Test func aChainWhoseSaveFailedIsSavedAgainOnReplacement() throws {
+        for discards in [false, true] {
+            exports.sets = []
+            store.update { $0.customActions[0].discards = discards }
+            try openPreview(at: 1).perform(CustomAction.saveAndCopy.actionID)
+            exports.finish(Self.diskFull)
+            #expect(coordinator.previews.count == 1 && presenter.shown.isEmpty)
+            try openPreview(at: 2).perform(.discard)
+            #expect(exports.sets == [[.save, .copy], .save])
+            exports.finish()
+        }
+        try openPreview(at: 3).perform(CustomAction.saveAndCopy.actionID)
+        exports.finish(Self.diskFull)
+        try openPreview(at: 4)
+        exports.finish(Self.diskFull)
+        #expect(presenter.shown == [Self.saveFailed])
+    }
+
+    @Test func aChainWhoseSaveFailedIsAskedAboutOnQuit() throws {
+        store.update { $0.closesAfterExport = false }
+        let panel = try openPreview(at: 1)
+        panel.perform(CustomAction.saveAndCopy.actionID)
+        exports.finish(Self.diskFull)
+        panel.perform(.copy)
+        exports.finish()
+        #expect(!quit())
+        #expect(presenter.shown == [.unsaved])
+        presenter.answer(.keep)
+        #expect(exports.sets == [[.save, .copy], .copy, .save])
+        exports.finish()
+        #expect(replies == [true])
+    }
+
+    @Test func aSecondTrySettlesAFailedChain() throws {
+        store.update { $0.closesAfterExport = false }
+        try openPreview(at: 1).perform(CustomAction.saveAndCopy.actionID)
+        exports.finish(Self.diskFull)
+        coordinator.result?.perform(.save)
+        exports.finish()
+        #expect(quit())
+        try openPreview(at: 2)
+        #expect(exports.sets == [[.save, .copy], .save])
+    }
+
+    @Test func aKeptScreenshotThatOnlyCopiedIsAskedAboutOnQuit() throws {
+        store.update { $0.timeoutAction = CustomAction.saveAndCopy.actionID }
+        try openPreview(at: 1).timeRanOut()
+        exports.finish(Self.diskFull)
+        presenter.answer(.keep)
+        store.update { $0.hideDelay = .immediately }
+        coordinator.deliver(makeCapture(at: 2), toClipboard: false)
+        exports.finish(Self.diskFull)
+        presenter.answer(.keep)
+        #expect(!quit())
+        presenter.answer(.discard)
+        presenter.answer(.discard)
+        #expect(presenter.shown == [Self.saveFailed, Self.saveFailed, .unsaved, .unsaved] && replies == [true])
+    }
+
     private func makeImpatientCoordinator() -> Coordinator {
         Coordinator(
             store: store, export: { [exports] set, _, onFinish in

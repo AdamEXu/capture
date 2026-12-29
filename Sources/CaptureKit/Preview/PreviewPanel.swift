@@ -27,7 +27,6 @@ final class PreviewPanel: NSObject {
     private var closeTimer: Timer?
     private var exportsInFlight = 0
     private var losses = ExportFailure()
-    private var unresolved: ExportSet = []
     private var wasDraggedOut = false
     private var openMenu: NSMenu?
     private var isDragging = false
@@ -152,7 +151,7 @@ final class PreviewPanel: NSObject {
     }
 
     private func exportNow(_ exports: ExportSet) {
-        disposition.record(exports)
+        disposition.began(exports)
         exportsInFlight += 1
         export(exports, capture) { self.exportEnded(exports, failure: $0) }
     }
@@ -160,17 +159,14 @@ final class PreviewPanel: NSObject {
     private func exportEnded(_ exports: ExportSet, failure: ExportFailure?) {
         exportsInFlight -= 1
         let failed = failure?.exports ?? []
-        let finished = exports.subtracting(failed)
-        disposition.retract(failed)
-        disposition.record(finished)
+        disposition.ended(exports, failed: failed)
         if closed {
             if exports.contains(.save) { losses.save = failure?.save }
             if exports.contains(.copy) { losses.copy = failure?.copy }
             if exportsInFlight == 0, !losses.exports.isEmpty, !wasDraggedOut { onLoss(self, losses) }
             return
         }
-        unresolved = unresolved.union(failed).subtracting(finished)
-        if unresolved.isEmpty {
+        if disposition.failed.isEmpty {
             resumeHiding(from: .failure)
         } else {
             pauseHiding(for: .failure)
@@ -312,7 +308,7 @@ final class PreviewPanel: NSObject {
         }
         if !new.closesAfterExport, closing != .discarding { cancelClosing() }
         guard autoHides, new.hideDelay != old.hideDelay else { return }
-        if new.hideDelay == .immediately, unresolved.isEmpty {
+        if new.hideDelay == .immediately, disposition.failed.isEmpty {
             timeRanOut()
         } else {
             clock.start(after: new.hideDelay.interval, at: Self.now)

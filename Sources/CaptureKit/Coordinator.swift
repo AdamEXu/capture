@@ -210,7 +210,7 @@ final class Coordinator {
         runExport(exports, capture) { failure in
             guard let failure else { return }
             var disposition = CaptureDisposition()
-            disposition.record(exports.subtracting(failure.exports))
+            disposition.ended(exports, failed: failure.exports)
             self.reportLoss(of: capture, disposition, failure)
         }
     }
