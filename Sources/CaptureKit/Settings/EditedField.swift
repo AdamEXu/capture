@@ -34,6 +34,14 @@ class EditedField: NSTextField {
         super.textDidChange(notification)
         onChange()
     }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        clearUndo()
+        super.textDidEndEditing(notification)
+    }
+
+    // Undo works on ranges of the text it was recorded for, and would damage any other.
+    func clearUndo() { editor.undoManager?.removeAllActions() }
 }
 
 private final class EditedFieldCell: NSTextFieldCell {

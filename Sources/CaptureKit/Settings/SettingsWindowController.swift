@@ -58,7 +58,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         window.toolbar = makeToolbar()
         window.toolbarStyle = .preference
         window.delegate = self
-        if tab == .actions { window.initialFirstResponder = content.actions.list.table }
+        switch tab {
+        case .general: break
+        // Left alone, AppKit would select the whole name, and the next key would replace it.
+        case .saving: window.initialFirstResponder = content
+        case .actions: window.initialFirstResponder = content.actions.list.table
+        }
         if let screen = NSScreen.underCursor {
             let growth = SettingsView.generalHeight(compact: false) - SettingsView.generalHeight(compact: isCompact)
             let frame = SettingsWindowFrame.centered(window.frame.size, growingTo: window.frame.height + growth, in: screen.visibleFrame)
@@ -236,6 +241,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         observation?.cancel()
         observation = nil
         content?.closeIconPicker()
+        content?.actions.editor.command.reset()
         if tab == .actions { selectedAction = content?.actions.selectedID }
         resized = nil
         isResizing = false

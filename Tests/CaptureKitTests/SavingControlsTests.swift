@@ -163,4 +163,104 @@ final class SavingControlsTests {
         editor.defaultsSwitch.performClick(nil)
         #expect(window.frame.height < 500 && !content.actions.scrollView.hasVerticalScroller)
     }
+
+    @Test func reopeningTheTabLeavesTheNameUnfocused() {
+        controller.select(.saving)
+        window.close()
+        let reopened = controller.makeWindow()
+        defer { reopened.close() }
+        reopened.alphaValue = 0
+        reopened.orderBack(nil)
+        #expect(controller.tab == .saving && !(reopened.firstResponder is NSTextView))
+    }
+
+    @Test func leavingAFieldForgetsItsUndo() throws {
+        defer { window.close() }
+        EditMenu.install()
+        store.update { settings in
+            settings.customActions = ["a", "b"].map { id in
+                var action = CustomAction(id: id, name: id)
+                action.runsCommand = true
+                action.command = "\(id) {input} {output}"
+                action.useDefaultSaving(false, defaults: settings.saving)
+                return action
+            }
+        }
+        controller.select(.actions)
+        let actions = content.actions, editor = actions.editor!
+        for field in [editor.command.field, editor.saving.nameField] as [EditedField] {
+            actions.select("a")
+            window.makeFirstResponder(field)
+            field.editor.insertText("some longer text", replacementRange: field.editor.selectedRange())
+            #expect(field.editor.undoManager?.canUndo == true)
+            actions.select("b")
+            let old = store.settings.customActions[1]
+            window.makeFirstResponder(field)
+            #expect(field.editor.undoManager?.canUndo == false)
+            field.editor.undoManager?.undo()
+            #expect(store.settings.customActions[1] == old)
+            window.makeFirstResponder(nil)
+            #expect(window.undoManager?.canUndo == false)
+        }
+    }
+
+    @Test func aToolInstalledByHandIsNoticedAfterAFailure() async throws {
+        defer { window.close() }
+        try fixture.script("brew/bin/brew", "echo 'Error: No internet' >&2; exit 1")
+        controller.select(.saving)
+        store.update { $0.saving.choose(.webp) }
+        #expect(await eventually { self.controls.toolRow.mainButton.title == "Install" })
+        controls.toolRow.mainButton.performClick(nil)
+        #expect(await eventually { self.controls.toolRow.mainButton.title == "Try Again" })
+        try fixture.script("brew/bin/cwebp", ToolFixture.workingWebP)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        #expect(await eventually { self.controls.toolRow.isHidden })
+    }
+
+    private func showCommand(_ text: String) -> CommandRow {
+        store.update {
+            $0.customActions[0].runsCommand = true
+            $0.customActions[0].command = text
+        }
+        controller.select(.actions)
+        return content.actions.editor.command
+    }
+
+    @Test func aSecondClickOnTestDoesNotCancelIt() async {
+        defer { window.close() }
+        let command = showCommand("sleep 2; cp {input} {output}")
+        command.testButton.performClick(nil)
+        command.testButton.performClick(nil)
+        #expect(await eventually { command.testButton.title == "Cancel" })
+        #expect(await eventually { command.outcome != nil })
+        command.testButton.performClick(nil)
+        #expect(await eventually { command.testButton.title == "Cancel" })
+        command.testButton.performClick(nil)
+        #expect(command.testButton.title == "Test")
+    }
+
+    @Test func closingTheWindowStopsATest() async {
+        let command = showCommand("echo $$ > '\(fixture.path("pid"))'; sleep 60; true")
+        command.testButton.performClick(nil)
+        #expect(await eventually { !self.fixture.text("pid").isEmpty })
+        window.close()
+        #expect(await eventually { !isRunning(self.fixture.text("pid")) })
+    }
+
+    @Test(arguments: [
+        ("magick {input} \\\n  -resize 50% \\\r\n  {output}\n", "magick {input} -resize 50% {output}"),
+        ("# Shrink\ncd /tmp\n\nif true; then\n  cat {input} |\n  cat > {output}\nfi", "cd /tmp; if true; then cat {input} | cat > {output}; fi"),
+        (" a  b ", " a  b "),
+    ])
+    func aPastedCommandBecomesOneLine(text: String, expected: String) {
+        defer { window.close() }
+        let field = showCommand("").field
+        window.makeFirstResponder(field)
+        let pasteboard = NSPasteboard(name: .init("capture.tests.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.declareTypes([.string], owner: nil)
+        pasteboard.setString(text, forType: .string)
+        #expect(field.editor.readSelection(from: pasteboard))
+        #expect(store.settings.customActions[0].command == expected)
+    }
 }

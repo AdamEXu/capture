@@ -14,6 +14,7 @@ final class SavingControls: NSObject {
     struct Widths {
         var name: CGFloat
         var slider: CGFloat
+        var isNarrow = false
     }
 
     enum Folder: Equatable {
@@ -25,7 +26,7 @@ final class SavingControls: NSObject {
     let nameButton = NSButton(title: "", target: nil, action: nil)
     let nameMenu = NSMenu()
     let qualitySlider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
-    let toolRow = ToolRow()
+    let toolRow: ToolRow
     let qualityRow = CardRow("Quality")
     private(set) lazy var locationPopUp = ChoicePopUp<Folder>.make([]) { [weak self] in self?.choose($0) }
     private(set) lazy var typePopUp = ChoicePopUp<ImageType>.make([ImageType.builtIn, ImageType.external]) { [weak self] in self?.choose($0) }
@@ -57,6 +58,7 @@ final class SavingControls: NSObject {
         onChooseTool: @escaping (ExternalTool, String) -> Void, onLayout: @escaping () -> Void
     ) {
         self.widths = widths
+        toolRow = ToolRow(isNarrow: widths.isNarrow)
         self.tools = tools
         self.estimator = estimator
         self.update = update
@@ -93,7 +95,7 @@ final class SavingControls: NSObject {
         scaleRow.isHidden = exports.isEmpty
         if saves, new.location != old?.location { showLocation(new.location) }
         nameField.template = new.name
-        example.stringValue = new.name.example(as: new.type)
+        example.stringValue = new.name.example(as: new.type, scale: new.scale)
         if new.type != old?.type {
             showToolMarks()
             typePopUp.select(new.type)
@@ -116,8 +118,9 @@ final class SavingControls: NSObject {
 
     // Coming back from a browser or a terminal, the tool may be there now.
     private func lookAgain() {
-        guard let tool, qualityRow.window != nil, case .needed = tools.installer(tool).state else { return }
-        Task { await tools.installer(tool).check(refreshing: true) }
+        guard let tool, qualityRow.window != nil else { return }
+        let installer = tools.installer(tool)
+        if installer.isMissing { Task { await installer.check(refreshing: true) } }
     }
 
     private func toolDidChange(_ changed: ExternalTool) {
@@ -197,9 +200,8 @@ final class SavingControls: NSObject {
         update { [isReady] in $0.choose(type, isAvailable: isReady) }
         guard let tool = type.tool else { return }
         let installer = tools.installer(tool)
-        var isNeeded = false
-        if case .needed = installer.state { isNeeded = true }
-        Task { await installer.check(refreshing: isNeeded) }
+        let isMissing = installer.isMissing
+        Task { await installer.check(refreshing: isMissing) }
     }
 
     @objc private func moveQuality() {
@@ -361,8 +363,10 @@ final class ToolRow: CardRow {
     var onCancel: () -> Void = {}
     var onChoose: () -> Void = {}
     private var onMain: () -> Void = {}
+    private let isNarrow: Bool
 
-    init() {
+    init(isNarrow: Bool) {
+        self.isNarrow = isNarrow
         super.init("")
         hasCaption = true
         spinner.style = .spinning
@@ -397,7 +401,8 @@ final class ToolRow: CardRow {
         case .needed(.repair):
             fill("\(name) is installed but doesn’t work", "\(tool.downloadSize) download with Homebrew", "Repair", onInstall)
         case .needed(.homebrew):
-            fill("\(type.title) needs a free tool, \(name)", "Get it with Homebrew, or choose a copy you already have", "Get Homebrew") {
+            let hint = isNarrow ? "Use Homebrew or choose a copy" : "Get it with Homebrew, or choose a copy you already have"
+            fill("\(type.title) needs a free tool, \(name)", hint, "Get Homebrew") {
                 NSWorkspace.shared.open(Homebrew.website)
             }
             secondaryButton.title = "Choose…"

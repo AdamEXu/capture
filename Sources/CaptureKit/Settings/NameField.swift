@@ -19,6 +19,7 @@ final class NameField: EditedField {
             guard newValue != template else { return }
             lastSelection = nil
             attributedStringValue = NameText.attributed(newValue)
+            if currentEditor() != nil { clearUndo() }
         }
     }
 

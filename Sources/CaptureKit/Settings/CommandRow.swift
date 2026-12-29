@@ -86,6 +86,8 @@ final class CommandRow: CardRow {
 
     @objc func test() {
         if let run {
+            // Until the button says Cancel, this is the second click of a double-click.
+            guard busy == nil else { return }
             run.cancel()
             self.run = nil
             return showBusy(false)

@@ -450,7 +450,7 @@ final class ActionEditor: NSView {
             return row
         })
         saving = SavingControls(
-            widths: .init(name: 261, slider: 144), tools: tools, estimator: estimator,
+            widths: .init(name: 261, slider: 144, isNarrow: true), tools: tools, estimator: estimator,
             update: updateSaving, onChooseTool: onChooseTool, onLayout: { [weak self] in self?.arrange() }
         )
         let switchRow = CardRow("Use default saving settings")
